@@ -18,10 +18,12 @@ class ExperimentalTests(unittest.TestCase):
             model = root/'data/experiments/context-v2/selected-model.json'
             model.parent.mkdir(parents=True)
             model.write_text(json.dumps({'codeHashes': {'models.py': hashlib.sha256(source.read_bytes()).hexdigest()}}))
-            self.assertIsNotNone(frozen_bundle(root))
+            bundle = frozen_bundle(root)
+            self.assertIsNotNone(bundle)
+            self.assertNotIn('_implementationChanged', bundle)
             source.write_text('modified')
-            with self.assertRaisesRegex(ValueError, 'changed after freezing'):
-                frozen_bundle(root)
+            changed_bundle = frozen_bundle(root)
+            self.assertEqual(changed_bundle['_implementationChanged'], ['models.py'])
 
     def test_missing_fingerprints_are_not_trusted(self):
         with tempfile.TemporaryDirectory() as tmp:

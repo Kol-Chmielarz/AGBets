@@ -2,13 +2,14 @@
 """Run with python3 server.py. Serves the research desk on loopback only."""
 import argparse
 import json
-import math
+import logging
+from logging.handlers import RotatingFileHandler
 import mimetypes
 import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -24,6 +25,23 @@ from nba.live_injuries import refresh_official
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 ET = ZoneInfo('America/New_York')
+LOG_PATH = ROOT / 'data' / 'logs' / 'server.log'
+
+
+def configure_logging(log_path=LOG_PATH):
+    logger = logging.getLogger('courtside.server')
+    if not logger.handlers:
+        log_path = Path(log_path)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(log_path, maxBytes=5 * 1024 * 1024, backupCount=3)
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    return logger
+
+
+logger = configure_logging()
 
 
 def load_env():
@@ -291,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
         except RuntimeError as exc:
             return self.respond(502, {'error': str(exc)})
         except Exception as exc:
+            logger.exception('Unhandled error handling %s %s', self.command, parsed.path)
             print(f'Internal error: {type(exc).__name__}', file=sys.stderr, flush=True)
             return self.respond(500, {'error': 'Unexpected server error. Refresh and check the local terminal.'})
 

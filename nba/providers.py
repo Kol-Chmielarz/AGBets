@@ -5,7 +5,7 @@ timestamp is not an assertion that the underlying reporting is current.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date as Date, datetime, timezone
+from datetime import date as Date, datetime
 from zoneinfo import ZoneInfo
 import math
 import re

@@ -2,7 +2,7 @@
 import os
 import re
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 BASE = 'https://api.the-odds-api.com/v4/sports/basketball_nba'

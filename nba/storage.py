@@ -1,4 +1,5 @@
 """Persistent cache and append-only observations. Provider secrets never enter URLs."""
+import argparse
 import hashlib
 import json
 import sqlite3
@@ -39,6 +40,7 @@ class Store:
                     id INTEGER PRIMARY KEY, key TEXT, url TEXT, source TEXT,
                     fetched_at TEXT, payload TEXT, digest TEXT);
                 CREATE INDEX IF NOT EXISTS snapshots_time ON snapshots(fetched_at);
+                CREATE INDEX IF NOT EXISTS snapshots_key ON snapshots(key, id);
                 CREATE TABLE IF NOT EXISTS watchlist (
                     id INTEGER PRIMARY KEY, payload TEXT, created_at TEXT);
                 CREATE TABLE IF NOT EXISTS research_snapshots (
@@ -77,12 +79,15 @@ class Store:
                              if k.lower().startswith('x-requests-')}
                 now = utcnow()
                 encoded = json.dumps(payload, separators=(',', ':'))
+                digest = hashlib.sha256(encoded.encode()).hexdigest()
                 clean_url = safe_url(url)
                 with self.connect() as db:
                     db.execute('INSERT OR REPLACE INTO cache VALUES (?,?,?,?,?,?,?)',
                                (key, clean_url, source, encoded, now, time.time(), json.dumps(quota)))
-                    db.execute('INSERT INTO snapshots (key,url,source,fetched_at,payload,digest) VALUES (?,?,?,?,?,?)',
-                               (key, clean_url, source, now, encoded, hashlib.sha256(encoded.encode()).hexdigest()))
+                    last = db.execute('SELECT digest FROM snapshots WHERE key=? ORDER BY id DESC LIMIT 1', (key,)).fetchone()
+                    if last is None or last['digest'] != digest:
+                        db.execute('INSERT INTO snapshots (key,url,source,fetched_at,payload,digest) VALUES (?,?,?,?,?,?)',
+                                   (key, clean_url, source, now, encoded, digest))
                 return {'data': payload, 'fetchedAt': now, 'source': source,
                         'url': clean_url, 'stale': False, 'cached': False, 'quota': quota}
             except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
@@ -124,3 +129,50 @@ class Store:
         with self.connect() as db:
             return {table: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
                     for table in ('snapshots', 'research_snapshots', 'watchlist')}
+
+
+def compact_snapshots(db_path):
+    """Remove consecutive duplicate snapshot rows per key and VACUUM."""
+    path = Path(db_path)
+    before_bytes = path.stat().st_size if path.exists() else 0
+    db = sqlite3.connect(path, timeout=60)
+    try:
+        with db:
+            before_rows = db.execute('SELECT COUNT(*) FROM snapshots').fetchone()[0]
+            cur = db.execute('''
+                DELETE FROM snapshots
+                WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id, digest, LAG(digest) OVER (PARTITION BY key ORDER BY id) AS prev_digest
+                        FROM snapshots
+                    )
+                    WHERE digest = prev_digest
+                )
+            ''')
+            deleted = cur.rowcount
+            after_rows = db.execute('SELECT COUNT(*) FROM snapshots').fetchone()[0]
+        db.isolation_level = None
+        db.execute('VACUUM')
+    finally:
+        db.close()
+    after_bytes = path.stat().st_size if path.exists() else 0
+    return {
+        'deleted': deleted,
+        'beforeRows': before_rows,
+        'afterRows': after_rows,
+        'beforeBytes': before_bytes,
+        'afterBytes': after_bytes,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description='CourtSide SQLite storage utilities')
+    parser.add_argument('--compact', metavar='DB', help='Remove consecutive duplicate snapshots and VACUUM')
+    args = parser.parse_args()
+    if args.compact:
+        stats = compact_snapshots(args.compact)
+        print(json.dumps(stats, indent=2))
+
+
+if __name__ == '__main__':
+    main()

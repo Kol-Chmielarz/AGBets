@@ -1,26 +1,7 @@
 """Transparent descriptive stats and an explicitly unvalidated 3PM baseline."""
 import math
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
 from nba.models import ORIGINAL_ID, market_probabilities, predict
-
-
-def game_day(value):
-    try:
-        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        if stamp.tzinfo:
-            return stamp.astimezone(ZoneInfo('America/New_York')).date().isoformat()
-        return stamp.date().isoformat()
-    except (ValueError, TypeError):
-        return None
-
-
-def finite_number(value):
-    try:
-        result = float(value)
-        return result if math.isfinite(result) else None
-    except (ValueError, TypeError):
-        return None
+from nba.util import finite_number, game_day
 
 
 def american_implied(odds):

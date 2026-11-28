@@ -8,12 +8,11 @@ import argparse
 import fcntl
 from datetime import datetime
 import json
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nba.backtest import run as backtest
 from nba.history import HistoryCollector, atomic_json
-from nba.model_registry import ROOT, active_model, read_json, record_initial_decision
+from nba.model_registry import ROOT, read_json, record_initial_decision
 from nba.paper import run_paper
 from nba.storage import Store, utcnow
 from nba.data_quality import clean_dataset

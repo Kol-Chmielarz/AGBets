@@ -1,4 +1,3 @@
-from copy import deepcopy
 import unittest
 
 from nba.context_history import build_context_index, estimated_possessions, normalize_summary, shooting_quality_issues

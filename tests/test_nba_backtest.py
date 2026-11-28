@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from nba.backtest import (CANDIDATES, DIAGNOSTIC_LINES, ORIGINAL_ID, SPLITS,
+from nba.backtest import (CANDIDATES, ORIGINAL_ID, SPLITS,
                           evaluate_dataset, normalize_rows, paired_date_bootstrap,
                           run, select_candidate, walk_forward)
 from nba.models import market_probabilities, predict, resolve_config

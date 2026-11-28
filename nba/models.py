@@ -7,25 +7,9 @@ market_probabilities(prediction, line) supports Poisson and negative binomial
 predictions and returns overProbability, underProbability, pushProbability.
 """
 from dataclasses import asdict, dataclass
-from datetime import datetime
 import math
-from zoneinfo import ZoneInfo
 
-
-def finite_number(value):
-    try:
-        result = float(value)
-        return result if math.isfinite(result) else None
-    except (ValueError, TypeError):
-        return None
-
-
-def game_day(value):
-    try:
-        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return (stamp.astimezone(ZoneInfo('America/New_York')).date() if stamp.tzinfo else stamp.date()).isoformat()
-    except (ValueError, TypeError):
-        return None
+from nba.util import finite_number, game_day
 
 
 @dataclass(frozen=True)

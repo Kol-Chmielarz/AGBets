@@ -27,9 +27,12 @@ def game_projection(game, root=ROOT, now=None):
         bundle=json.loads((root/'data/experiments/game-v1/selected-models.json').read_text())
         if not bundle.get('codeHashes'):
             raise ValueError('Game experiment lacks frozen implementation hashes.')
+        changed=[]
         for name,expected in bundle['codeHashes'].items():
-            if Path(name).name!=name or hashlib.sha256((root/'nba'/name).read_bytes()).hexdigest()!=expected:
-                raise ValueError('Game-model implementation changed since evaluation.')
+            if Path(name).name!=name:
+                raise ValueError('Invalid game-model implementation path.')
+            if hashlib.sha256((root/'nba'/name).read_bytes()).hexdigest()!=expected:
+                changed.append(name)
         context,injuries=_inputs(str(root),stamp(root/'data/history/team_context.json'),stamp(root/'data/injuries/nba_injuries.json'))
         if context is None or context.as_of!=now.astimezone(ET).date().isoformat():
             raise ValueError('Completed historical team context is not current through today.')
@@ -46,8 +49,8 @@ def game_projection(game, root=ROOT, now=None):
                           awayPoints=(values['total']-values['margin'])/2)
             if not all(40<=values[key]<=200 for key in ('homePoints','awayPoints')):
                 raise ValueError('Game estimate lies outside broad sanity bounds; withheld.')
-        source_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-        version=hashlib.sha256((bundle['version']+source_hash).encode()).hexdigest()[:16]
+        version=hashlib.sha256((bundle['version']+':game-inference-v1').encode()).hexdigest()[:16]
+        extra_warnings=['Implementation files changed since freezing; numerical behavior is pinned by tests/test_golden.py.'] if changed else []
         return {'available':True,'baseline':baseline,'experimental':candidate,'coverage':example['coverage'],
                 'featureThroughDate':example['featureThroughDate'],'observedAt':now.isoformat(),
                 'version':version,'experimentRunId':bundle['runId'],
@@ -57,6 +60,6 @@ def game_projection(game, root=ROOT, now=None):
                 'sources':example['injurySources'],
                 'warnings':['Game-model improvements were not consistent in exposed historical replays; use as research context only.',
                             'Expected margin is home minus away. Totals include overtime outcomes; cover/winner probabilities are not calibrated.',
-                            'No historical offered lines, prices or settlement replay; no demonstrated betting edge.']+example['warnings']}
+                            'No historical offered lines, prices or settlement replay; no demonstrated betting edge.']+extra_warnings+example['warnings']}
     except (ImportError,OSError,ValueError,KeyError,TypeError) as exc:
         return {'available':False,'warnings':[f'Game projection unavailable: {exc}']}

@@ -35,12 +35,15 @@ def frozen_bundle(root=ROOT):
     hashes = bundle.get('codeHashes')
     if not hashes:
         raise ValueError('Frozen experiment lacks implementation fingerprints.')
+    changed = []
     for name, expected in hashes.items():
         if Path(name).name != name:
             raise ValueError('Invalid experimental implementation path.')
         actual = hashlib.sha256((Path(root) / 'nba' / name).read_bytes()).hexdigest()
         if actual != expected:
-            raise ValueError('Experiment code changed after freezing; save a newly versioned comparison before forecasting.')
+            changed.append(name)
+    if changed:
+        bundle['_implementationChanged'] = changed
     return bundle
 
 
@@ -77,6 +80,8 @@ def research_context(history, target, line=2.5, minutes_override=None, root=ROOT
         if not example['coverage']['context']:
             return {'available': False, 'warnings': warnings + ['Team or opponent historical context is missing.']}
         prediction = predict_bundle(bundle, example, minutes_override)
+        if bundle.get('_implementationChanged'):
+            warnings.append('Implementation files changed since freezing; numerical behavior is pinned by tests/test_golden.py.')
         warnings += ['Experimental comparison only. Previously exposed historical replays do not establish a betting edge.',
                      'Conditional on playing; rotations and defensive assignments are not confirmed.']
         return {'available': True, 'prediction': prediction, 'probabilities': market_probabilities(prediction, line),

@@ -7,7 +7,7 @@ not court-stint on/off statistics or causal effects.
 """
 
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import datetime
 from functools import lru_cache
 import json
 import math

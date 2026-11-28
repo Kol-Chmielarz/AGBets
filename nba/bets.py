@@ -182,7 +182,7 @@ class UserBetLedger:
         selection = _validate(payload)
         key = idempotency_key if idempotency_key is not None else payload.get("idempotencyKey")
         if key is not None and (not isinstance(key, str) or not key.strip() or len(key) > 300):
-            raise ValueError("Idempotency key must be a nonempty string of at most300 characters.")
+            raise ValueError("Idempotency key must be a nonempty string of at most 300 characters.")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM user_bets WHERE idempotency_key=?", (key,)).fetchone() if key else None
@@ -479,7 +479,7 @@ def refresh_bets(root=ROOT, store=None, ledger=None):
     warnings, updated, unchanged = [], 0, 0
     due = sorted({row["gameId"] for row in rows if instant(row["gameStart"]) <= now})
     if len(due) > 32:
-        warnings.append("Refresh is limited to32 distinct games; remaining selections stay unresolved for another refresh.")
+        warnings.append("Refresh is limited to 32 distinct games; remaining selections stay unresolved for another refresh.")
     due = due[:32]
     envelopes = {}
     if due:

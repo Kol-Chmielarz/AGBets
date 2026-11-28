@@ -1,0 +1,14 @@
+[project]
+name = "agbets"
+version = "0.2.0"
+description = "CourtSide NBA research desk and model evaluation toolkit"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy==2.2.6",
+]
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+select = ["F", "E9"]

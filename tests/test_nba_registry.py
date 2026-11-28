@@ -1,11 +1,10 @@
-from dataclasses import asdict
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from nba.model_registry import active_model, record_initial_decision
-from nba.models import ORIGINAL_ID, resolve_config
+from nba.models import ORIGINAL_ID
 
 
 class RegistryTests(unittest.TestCase):
