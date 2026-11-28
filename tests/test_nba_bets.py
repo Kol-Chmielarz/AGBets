@@ -264,6 +264,40 @@ class BetLedgerTests(unittest.TestCase):
         self.assertEqual(first["summary"]["losses"], 1)
         self.assertEqual(second["updated"], 0)
 
+    def test_record_close_and_clv_math(self):
+        # Same line with opposite odds -> no-vig CLV
+        b1 = self.ledger.record(pick(odds=110), "b1")
+        closed1 = self.ledger.record_close(b1["id"], 2.5, -110, -110, observed_at="2026-11-28T21:55:00Z")
+        self.assertEqual(closed1["clv"]["clvBasis"], "no_vig")
+        self.assertAlmostEqual(closed1["clv"]["clvProb"], 0.5 - 100 / 210)
+        with self.assertRaises(ValueError):
+            self.ledger.record_close(b1["id"], 2.5, -115)
+
+        # Same line without opposite odds -> with-vig CLV (negative example)
+        b2 = self.ledger.record(pick(odds=-130), "b2")
+        closed2 = self.ledger.record_close(b2["id"], 2.5, 100)
+        self.assertEqual(closed2["clv"]["clvBasis"], "with_vig")
+        self.assertAlmostEqual(closed2["clv"]["clvProb"], 0.5 - 130 / 230)
+
+        # Line movement signs for over, under, spread
+        b_over = self.ledger.record(pick(side="over", line=2.5, odds=-110), "bo")
+        c_over = self.ledger.record_close(b_over["id"], 3.5, -110)
+        self.assertEqual(c_over["clv"]["clvBasis"], "line_moved")
+        self.assertAlmostEqual(c_over["clv"]["lineMove"], 1.0)
+
+        b_under = self.ledger.record(pick(side="under", line=2.5, odds=-110), "bu")
+        c_under = self.ledger.record_close(b_under["id"], 1.5, -110)
+        self.assertAlmostEqual(c_under["clv"]["lineMove"], 1.0)
+
+        b_spread = self.ledger.record(pick(market="spread", side="team", line=-2.5, playerId=None), "bs")
+        c_spread = self.ledger.record_close(b_spread["id"], -4.5, -110)
+        self.assertAlmostEqual(c_spread["clv"]["lineMove"], 2.0)
+
+        s = self.ledger.summary()
+        self.assertEqual(s["clvCount"], 2)
+        self.assertAlmostEqual(s["positiveClvRate"], 0.5)
+        self.assertEqual(self.ledger.audit(b1["id"])[-1]["action"], "close")
+
 
 if __name__ == "__main__":
     unittest.main()

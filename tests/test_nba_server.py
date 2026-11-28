@@ -119,6 +119,59 @@ class ServerTests(unittest.TestCase):
         self.assertIn('Historical archive warning.', result['warnings'])
         self.assertTrue(any('stale source' in text for text in result['warnings']))
 
+    def test_bets_record_and_close_http_routes_and_research_under(self):
+        payload = {
+            'gameId': '555', 'date': '2026-11-28', 'gameStart': '2026-11-28T22:00:00Z',
+            'homeTeamId': '1', 'awayTeamId': '2', 'market': 'player_threes', 'side': 'under',
+            'line': 2.5, 'odds': 105, 'teamId': '1', 'playerId': '100',
+            'label': 'Test Player under 2.5 threes', 'idempotencyKey': 'http-test-1',
+        }
+        status, bet = self.request('/api/bets', 'POST', payload, {'Content-Type': 'application/json'})
+        self.assertEqual(status, 201)
+        self.assertEqual(bet['side'], 'under')
+
+        status, closed = self.request('/api/bets/close', 'POST', {
+            'id': bet['id'], 'closingLine': 2.5, 'closingOdds': -110, 'closingOppositeOdds': -110,
+        }, {'Content-Type': 'application/json'})
+        self.assertEqual(status, 200)
+        self.assertEqual(closed['clv']['clvBasis'], 'no_vig')
+
+        status, _ = self.request('/api/bets/close', 'POST', {
+            'id': bet['id'], 'closingLine': 2.5, 'closingOdds': -110,
+        }, {'Content-Type': 'application/json'})
+        self.assertEqual(status, 400)
+
+        status, _ = self.request('/api/bets/close', 'POST', {
+            'id': 'does-not-exist', 'closingLine': 2.5, 'closingOdds': -110,
+        }, {'Content-Type': 'application/json'})
+        self.assertEqual(status, 404)
+
+        status, _ = self.request('/api/bets', 'POST', payload,
+                                 {'Content-Type': 'application/json', 'Origin': 'https://evil.example'})
+        self.assertEqual(status, 403)
+
+        app = App(self.store)
+        app.providers = mock.Mock()
+        game = {'id': '222', 'date': '2025-11-28T00:00Z', 'season': 2026,
+                'seasonType': 2, 'state': 'post', 'home': {'id': '3'}, 'away': {'id': '4'}}
+        app.providers.games.return_value = {'games': [game], 'sources': []}
+        app.providers.roster.side_effect = [
+            {'players': [{'id': '1'}], 'sources': [], 'warnings': []},
+            {'players': [], 'sources': [], 'warnings': []},
+        ]
+        logs = [{'id': str(i), 'date': f'2025-11-{i+1:02d}T20:00:00Z', 'minutes': 30,
+                 'fg3m': 2, 'fg3a': 6, 'seasonType': '2025-26 Regular Season'} for i in range(6)]
+        app.providers.player_logs.return_value = {'player': {'id': '1'}, 'games': logs, 'sources': []}
+        app.providers.context.return_value = {'sources': [], 'warnings': []}
+        with mock.patch('nba.rotation.rotation_context', return_value={'status': 'unavailable', 'sources': [], 'warnings': []}):
+            res = app.research({'player': '1', 'game': '222', 'team': '3', 'opponent': '4',
+                                'date': '2025-11-27', 'season': '2026', 'side': 'under',
+                                'line': '2.5', 'odds': '110', 'oppositeOdds': '-130'})
+        self.assertEqual(res['inputs']['side'], 'under')
+        self.assertEqual(res['inputs']['oppositeOdds'], -130.0)
+        self.assertEqual(res['analysis']['projection']['side'], 'under')
+        self.assertIn('noVigProbability', res['analysis']['projection'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -74,9 +74,27 @@ class AnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(result['modelEdge'], result['overProbability'] / (1 - result['pushProbability']) - .4)
 
     def test_invalid_scenario_inputs_are_rejected(self):
-        for kw in ({'line': -1}, {'line': 'NaN'}, {'minutes': 'inf'}, {'minutes': 0}, {'odds': 0}):
+        for kw in ({'line': -1}, {'line': 'NaN'}, {'minutes': 'inf'}, {'minutes': 0}, {'odds': 0},
+                   {'side': 'both'}, {'opposite_odds': 50}):
             with self.assertRaises(ValueError):
                 analyze(games(), **kw)
+
+    def test_under_side_and_no_vig_market_math(self):
+        over = analyze(games(), line=2, odds=120, side='over', opposite_odds=-140)['projection']
+        under = analyze(games(), line=2, odds=-140, side='under', opposite_odds=120)['projection']
+        self.assertEqual(over['side'], 'over')
+        self.assertEqual(under['side'], 'under')
+        self.assertAlmostEqual(under['sideProbability'], under['underProbability'])
+        settled = 1 - under['pushProbability']
+        self.assertAlmostEqual(under['sideProbabilityNoPush'], under['underProbability'] / settled)
+        self.assertAlmostEqual(under['expectedValue'], under['underProbability'] * (100 / 140) - under['overProbability'])
+        imp_over = american_implied(120)
+        imp_under = american_implied(-140)
+        expected_hold = imp_over + imp_under - 1
+        self.assertAlmostEqual(under['marketHold'], expected_hold)
+        self.assertAlmostEqual(under['noVigProbability'], imp_under / (imp_over + imp_under))
+        self.assertAlmostEqual(under['modelVsMarket'], under['sideProbabilityNoPush'] - under['noVigProbability'])
+        self.assertAlmostEqual(over['noVigProbability'] + under['noVigProbability'], 1.0)
 
 
 if __name__ == '__main__':

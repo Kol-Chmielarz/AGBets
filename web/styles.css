@@ -59,3 +59,20 @@
   .pick-list{grid-template-columns:1fr}
   .sidebar .nav-item[href="#bets"]{display:flex}
 }
+.line-grid{grid-template-columns:100px 1fr 1fr 1fr 1.2fr auto}
+@media(max-width:1250px){.line-grid{grid-template-columns:1fr 1fr 1fr}}
+.projection-actions{margin-top:14px;display:flex;gap:10px;align-items:center}
+.consensus-box{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.consensus-table th,.consensus-table td{padding:7px 6px;font-size:9px}
+.consensus-table th:first-child,.consensus-table td:first-child{padding-left:0}
+.consensus-table th:last-child,.consensus-table td:last-child{padding-right:0}
+.consensus-flag td{color:var(--green)}
+.clv-badge{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;font-size:9px;color:var(--muted)}
+.clv-badge strong.win{color:var(--green)}
+.clv-badge strong.loss{color:var(--red)}
+.close-form{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.close-form-row{display:grid;grid-template-columns:70px 1fr 1fr auto;gap:6px;margin-top:6px}
+.close-form-row input{height:32px;padding:5px 7px;font-size:10px}
+.close-form-row .button{min-height:32px;padding:5px 9px;font-size:10px}
+.notice-more{margin-top:8px;font-size:10px}
+.notice-more summary{cursor:pointer}

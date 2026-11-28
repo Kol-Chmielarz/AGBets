@@ -130,6 +130,58 @@ def unit_profit(status, odds):
     return float(round(price / 100 if price > 0 else Decimal(100) / -price, 10))
 
 
+def _american_implied(odds):
+    return 100.0 / (odds + 100.0) if odds > 0 else -odds / (-odds + 100.0)
+
+
+def closing_line_value(bet):
+    """Compute probability CLV (same line) or favorable line movement (line moved)."""
+    closing = bet.get("closing")
+    if not isinstance(closing, dict):
+        return None
+    taken_line = _numeric(bet.get("line"))
+    taken_odds = _numeric(bet.get("odds"))
+    close_line = _numeric(closing.get("line"))
+    close_odds = _numeric(closing.get("odds"))
+    close_opp = _numeric(closing.get("oppositeOdds"))
+    if any(v is None for v in (taken_line, taken_odds, close_line, close_odds)):
+        return None
+    if abs(taken_odds) < 100 or abs(close_odds) < 100:
+        return None
+    if close_line == taken_line:
+        if close_opp is not None and abs(close_opp) >= 100:
+            imp_c = _american_implied(close_odds)
+            imp_o = _american_implied(close_opp)
+            fair_close = imp_c / (imp_c + imp_o)
+            basis = "no_vig"
+        else:
+            fair_close = _american_implied(close_odds)
+            basis = "with_vig"
+        return {
+            "clvProb": fair_close - _american_implied(taken_odds),
+            "clvBasis": basis,
+            "closingLine": close_line,
+            "closingOdds": close_odds,
+            "closingOppositeOdds": close_opp,
+            "lineMove": 0.0,
+        }
+    market, side = bet.get("market"), bet.get("side")
+    if market == "spread" or side == "under":
+        line_move = taken_line - close_line
+    elif side == "over":
+        line_move = close_line - taken_line
+    else:
+        line_move = None
+    return {
+        "clvProb": None,
+        "clvBasis": "line_moved",
+        "closingLine": close_line,
+        "closingOdds": close_odds,
+        "closingOppositeOdds": close_opp,
+        "lineMove": line_move,
+    }
+
+
 class UserBetLedger:
     def __init__(self, path=ROOT / "data/user-bets.sqlite3"):
         self.path = Path(path)
@@ -171,6 +223,7 @@ class UserBetLedger:
         result = {**json.loads(row["selection"]), **json.loads(row["metadata"]),
                   **json.loads(row["state"]), "id": row["id"], "createdAt": row["created_at"]}
         result["unitProfit"] = unit_profit(result["status"], result["odds"])
+        result["clv"] = closing_line_value(result)
         return result
 
     @staticmethod
@@ -229,6 +282,41 @@ class UserBetLedger:
             self._audit(db, str(bet_id), "metadata", before, after, str(reason))
             return after
 
+    def record_close(self, bet_id, closing_line, closing_odds, closing_opposite_odds=None, observed_at=None):
+        c_line = _numeric(closing_line)
+        c_odds = _numeric(closing_odds)
+        c_opp = None if closing_opposite_odds in (None, "") else _numeric(closing_opposite_odds)
+        obs = _timestamp(observed_at or utcnow())
+        if not obs:
+            raise ValueError("observedAt must be a timestamp.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM user_bets WHERE id=?", (str(bet_id),)).fetchone()
+            if row is None:
+                raise KeyError("Pick not found.")
+            selection = json.loads(row["selection"])
+            metadata = json.loads(row["metadata"])
+            if metadata.get("closing"):
+                raise ValueError("Closing line is already recorded for this pick.")
+            if c_line is None or abs(c_line) > 1000 or (selection.get("market") != "spread" and c_line < 0):
+                raise ValueError("Closing line must be finite and within supported full-game bounds.")
+            if c_odds is None or not 100 <= abs(c_odds) <= 100000:
+                raise ValueError("Closing American odds must be at least +100 or at most -100.")
+            if closing_opposite_odds not in (None, "") and (c_opp is None or not 100 <= abs(c_opp) <= 100000):
+                raise ValueError("Opposite closing American odds must be at least +100 or at most -100.")
+            before = self._row(row)
+            metadata["closing"] = {
+                "line": c_line,
+                "odds": c_odds,
+                "oppositeOdds": c_opp,
+                "observedAt": obs,
+                "provenance": "user_reported",
+            }
+            db.execute("UPDATE user_bets SET metadata=? WHERE id=?", (_json(metadata), str(bet_id)))
+            after = self._row(db.execute("SELECT * FROM user_bets WHERE id=?", (str(bet_id),)).fetchone())
+            self._audit(db, str(bet_id), "close", before, after, "User-reported closing line and price.")
+            return after
+
     def apply_grade(self, bet_id, grading, now=None):
         if not isinstance(grading, dict) or grading.get("status") not in STATUSES:
             raise ValueError("Unknown grading status.")
@@ -275,10 +363,14 @@ class UserBetLedger:
         counts.update(Counter(row["status"] for row in rows))
         settled = [row for row in rows if row["status"] in RESOLVED]
         decisions = counts["win"] + counts["loss"]
+        clv_probs = [row["clv"]["clvProb"] for row in rows if isinstance(row.get("clv"), dict) and row["clv"].get("clvProb") is not None]
         return {"total": len(rows), "counts": counts, "wins": counts["win"], "losses": counts["loss"],
                 "hitRate": counts["win"] / decisions if decisions else None,
                 "unitProfit": round(sum(row["unitProfit"] for row in settled), 10) if settled else None,
                 "riskedUnits": len(rows), "settledUnits": len(settled), "pendingUnits": len(rows) - len(settled),
+                "clvCount": len(clv_probs),
+                "avgClvProb": sum(clv_probs) / len(clv_probs) if clv_probs else None,
+                "positiveClvRate": sum(1 for v in clv_probs if v > 0) / len(clv_probs) if clv_probs else None,
                 "trackingMode": "unit_picks", "unitDefinition": "One unit risked per independent selection.",
                 "limitation": LIMITATION}
 

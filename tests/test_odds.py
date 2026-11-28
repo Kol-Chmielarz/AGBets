@@ -34,6 +34,7 @@ class OddsTests(unittest.TestCase):
         with patch.dict(os.environ, {'ODDS_API_KEY': ''}):
             result = OddsService(cache).for_game(GAME)
         self.assertFalse(result['configured'])
+        self.assertEqual(result['consensus'], [])
         self.assertEqual(cache.calls, [])
 
     def test_header_auth_florida_identity_alias_and_exchange_separation(self):

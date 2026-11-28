@@ -5,8 +5,10 @@ import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
+from nba.consensus import scan
+
 BASE = 'https://api.the-odds-api.com/v4/sports/basketball_nba'
-DEFAULT_BOOKS = 'hardrockbet_fl,draftkings,bovada,kalshi,polymarket_us,polymarket'
+DEFAULT_BOOKS = 'hardrockbet_fl,draftkings,fanduel,betmgm,williamhill_us,pinnacle,bovada,kalshi,polymarket_us,polymarket'
 EXCHANGES = {'kalshi', 'polymarket', 'polymarket_us'}
 
 
@@ -27,7 +29,7 @@ class OddsService:
     def for_game(self, game, include_props=True):
         key = os.getenv('ODDS_API_KEY', '').strip()
         if not key:
-            return {'configured': False, 'markets': [], 'sources': [], 'warnings': [],
+            return {'configured': False, 'markets': [], 'consensus': [], 'sources': [], 'warnings': [],
                     'message': 'Add ODDS_API_KEY to .env and restart to load Hard Rock Florida and other available books. Manual prop research works now. No subscription was purchased.'}
         headers = {'x-api-key': key}
         requested = [b.strip() for b in os.getenv('ODDS_BOOKMAKERS', DEFAULT_BOOKS).split(',') if b.strip()]
@@ -45,7 +47,7 @@ class OddsService:
             if abs((start - target_date).total_seconds()) <= 6 * 3600:
                 matched.append(event)
         if len(matched) != 1:
-            return {'configured': True, 'markets': [], 'sources': [metadata(events)],
+            return {'configured': True, 'markets': [], 'consensus': [], 'sources': [metadata(events)],
                     'message': 'No unique current odds event matches this matchup and start time. Historical prices are not supplied by this endpoint.', 'warnings': []}
         event = matched[0]
         markets = 'h2h,spreads,totals' + (',player_threes' if include_props else '')
@@ -81,7 +83,8 @@ class OddsService:
             warnings.append('Some quotes are older than three minutes or have unknown timestamps; verify the current executable price.')
         if any(r['pricingType'] == 'prediction_market' for r in rows):
             warnings.append('Prediction-market quotes are separate instruments. Check contract settlement, fees, spread, liquidity and availability before comparing them with sportsbook bets.')
-        return {'configured': True, 'eventId': event['id'], 'markets': rows,
+        consensus = scan(rows)
+        return {'configured': True, 'eventId': event['id'], 'markets': rows, 'consensus': consensus,
                 'sources': [metadata(events), metadata(result)], 'warnings': warnings,
                 'quota': result.get('quota', {}), 'requestedBooks': requested, 'missingBooks': missing,
-                'message': 'On-demand quotes, cached for two minutes. Up to four credits per uncached event with six selected books. Returned availability varies.'}
+                'message': 'On-demand quotes, cached for two minutes. Up to four credits per uncached event with ten selected books (one region cost). Returned availability varies.'}

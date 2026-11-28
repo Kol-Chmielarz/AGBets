@@ -94,7 +94,12 @@ class App:
         day_obj = date.fromisoformat(day)
         season = int(number(q.get('season'), day_obj.year + (day_obj.month >= 10), 2000, 2100, 'Season'))
         line = number(q.get('line'), 2.5, 0, 30, 'Three-point line')
-        odds = number(q.get('odds'), -110, -100000, 100000, 'Over odds')
+        side = str(q.get('side') or 'over').lower()
+        if side not in {'over', 'under'}:
+            raise ValueError('Side must be over or under.')
+        odds = number(q.get('odds'), -110, -100000, 100000, 'Side odds')
+        raw_opp = q.get('oppositeOdds')
+        opposite_odds = None if raw_opp in (None, '') else number(raw_opp, None, -100000, 100000, 'Opposite odds')
         minutes = None if q.get('minutes') in (None, '') else number(q['minutes'], None, .1, 60, 'Minutes')
         # Selected event identity is verified before joining player and opponent context.
         slate = self.providers.games(day)
@@ -119,7 +124,8 @@ class App:
             official_refresh = official_future.result() if official_future else None
         model_games = [g for g in logs['games'] if g.get('seasonType') == f'{season - 1}-{str(season)[-2:]} Regular Season']
         active = active_model()
-        analysis = analyze(model_games, line, odds, minutes, opponent, before_date=day, model_id=active['id'])
+        analysis = analyze(model_games, line, odds, minutes, opponent, before_date=day, model_id=active['id'],
+                           side=side, opposite_odds=opposite_odds)
         if analysis.get('projection'):
             analysis['projection']['evidenceStatus'] = active['status']
         if str(game.get('seasonType')) != '2' or appearance_exclusion({'id': game_id, 'teamId': team, 'opponentId': opponent}):
@@ -140,7 +146,8 @@ class App:
         result = {'player': logs['player'], 'game': game, 'games': eligible, 'analysis': analysis,
                   'context': context, 'sources': sources, 'warnings': list(dict.fromkeys(warnings)),
                   'retrievedAt': utcnow(), 'date': day, 'season': season,
-                  'inputs': {'line': line, 'odds': odds, 'minutes': minutes}, 'historicalBacktest': False}
+                  'inputs': {'line': line, 'side': side, 'odds': odds, 'oppositeOdds': opposite_odds, 'minutes': minutes},
+                  'historicalBacktest': False}
         result['officialReportRefresh'] = official_refresh
         from nba.rotation import rotation_context
         rotation = rotation_context(
@@ -238,6 +245,10 @@ def validate_watch(payload):
     clean['playerName'] = str(payload.get('playerName') or 'Player')[:150]
     clean['date'] = selected_date(payload.get('date'))
     clean['line'] = number(payload.get('line'), 2.5, 0, 30, 'Line')
+    side = str(payload.get('side') or 'over').lower()
+    if side not in {'over', 'under'}:
+        raise ValueError('Side must be over or under.')
+    clean['side'] = side
     clean['odds'] = number(payload.get('odds'), -110, -100000, 100000, 'Odds')
     if abs(clean['odds']) < 100:
         raise ValueError('American odds must be at least +100 or at most -100.')
@@ -284,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get('Origin')
             if origin and origin != f'http://{self.headers.get("Host")}':
                 return self.respond(403, {'error': 'Cross-origin writes are disabled.'})
-            if parsed.path not in ('/api/watchlist', '/api/bets/refresh'):
+            if parsed.path not in ('/api/watchlist', '/api/bets', '/api/bets/close', '/api/bets/refresh'):
                 raise FileNotFoundError('API route not found')
             if self.command == 'POST':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -297,6 +308,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Expected an object.')
                 if parsed.path == '/api/bets/refresh':
                     return self.respond(200, self.app.refresh_picks())
+                if parsed.path == '/api/bets':
+                    return self.respond(201, self.app.bets.record(body))
+                if parsed.path == '/api/bets/close':
+                    return self.respond(200, self.app.bets.record_close(
+                        body.get('id'), body.get('closingLine'), body.get('closingOdds'), body.get('closingOppositeOdds')))
                 item = validate_watch(body)
                 return self.respond(201, {'id': self.app.store.save_watch(item)})
             if self.command == 'DELETE' and parsed.path == '/api/watchlist':
@@ -304,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
             raise FileNotFoundError('API route not found')
         except (ValueError, TypeError) as exc:
             return self.respond(400, {'error': str(exc)})
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, KeyError) as exc:
             return self.respond(404, {'error': str(exc)})
         except RuntimeError as exc:
             return self.respond(502, {'error': str(exc)})

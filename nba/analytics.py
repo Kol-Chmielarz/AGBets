@@ -40,11 +40,16 @@ def summarize(games, line):
             'hitRate': over / n, 'over': over, 'under': under, 'pushes': n - over - under}
 
 
-def analyze(raw_games, line=2.5, odds=-110, minutes=None, opponent_id=None, before_date=None, model_id=ORIGINAL_ID):
+def analyze(raw_games, line=2.5, odds=-110, minutes=None, opponent_id=None, before_date=None,
+            model_id=ORIGINAL_ID, side='over', opposite_odds=None):
     line = finite_number(line)
     if line is None or line < 0 or line > 30:
         raise ValueError('Three-point line must be between 0 and 30.')
+    side = str(side or 'over').lower()
+    if side not in {'over', 'under'}:
+        raise ValueError('Side must be over or under.')
     implied = american_implied(odds)
+    opposite_implied = american_implied(opposite_odds) if opposite_odds not in (None, '') else None
     if minutes is not None:
         minutes = finite_number(minutes)
         if minutes is None or not 0 < minutes <= 60:
@@ -84,10 +89,10 @@ def analyze(raw_games, line=2.5, odds=-110, minutes=None, opponent_id=None, befo
     direction = None
     streak = 0
     for g in valid:
-        side = 'over' if g['fg3m'] > line else 'under' if g['fg3m'] < line else 'push'
+        streak_side = 'over' if g['fg3m'] > line else 'under' if g['fg3m'] < line else 'push'
         if direction is None:
-            direction = side
-        if side != direction:
+            direction = streak_side
+        if streak_side != direction:
             break
         streak += 1
     projection = None
@@ -96,11 +101,26 @@ def analyze(raw_games, line=2.5, odds=-110, minutes=None, opponent_id=None, befo
         probs = market_probabilities(prediction, line)
         profit = float(odds) / 100 if float(odds) > 0 else 100 / -float(odds)
         settled = 1 - probs['pushProbability']
+        p_side = probs['overProbability'] if side == 'over' else probs['underProbability']
+        p_other = probs['underProbability'] if side == 'over' else probs['overProbability']
+        side_no_push = p_side / settled if settled > 0 else None
+        extra_market = {}
+        if opposite_implied is not None:
+            total_implied = implied + opposite_implied
+            no_vig = implied / total_implied
+            extra_market = {
+                'marketHold': total_implied - 1,
+                'noVigProbability': no_vig,
+                'modelVsMarket': side_no_push - no_vig if side_no_push is not None else None,
+            }
+        side_label = 'Over' if side == 'over' else 'Under'
         projection = {
             **prediction, **probs, 'impliedProbability': implied,
-            'modelEdge': probs['overProbability'] / settled - implied if settled > 0 else None,
-            'expectedValue': probs['overProbability'] * profit - probs['underProbability'],
-            'method': prediction['method'] + ' The probability gap compares Over conditional on no push with the entered Over price; it is not a measured betting advantage.',
+            'side': side, 'sideProbability': p_side, 'sideProbabilityNoPush': side_no_push,
+            'modelEdge': side_no_push - implied if side_no_push is not None else None,
+            'expectedValue': p_side * profit - p_other,
+            **extra_market,
+            'method': prediction['method'] + f' The probability gap compares {side_label} conditional on no push with the entered {side_label} price; it is not a measured betting advantage.',
             'validated': False,
         }
         warnings.append('Experimental model: historical hit rates and model-price gaps do not establish a profitable edge. See Model lab for historical evaluation.')
