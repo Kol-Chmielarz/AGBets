@@ -39,7 +39,8 @@ The current researched first choice is **The Odds API's $30/month 20K plan**, af
 
    ```text
    ODDS_API_KEY=your_key_here
-   ODDS_BOOKMAKERS=hardrockbet_fl,draftkings,bovada,kalshi,polymarket_us,polymarket
+   ODDS_BOOKMAKERS=hardrockbet_fl,draftkings,fanduel,betmgm,williamhill_us,pinnacle,bovada,kalshi,polymarket_us,polymarket
+   PORT=8775
    ```
 
 3. Restart the server and use **Load sportsbook lines** for a selected game.
@@ -87,4 +88,17 @@ The tests cover Eastern-date cutoffs, DNP/missing data, opponent scoring directi
 
 See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the first version's live and browser checks and remaining validation gaps.
 
-Main files: `server.py` (local HTTP API), `nba/providers.py` (public stats/news), `nba/analytics.py` (3PM calculations), `nba/odds.py` (optional quotes), `nba/prediction.py` (free Kalshi market data), `nba/storage.py` (cache/archive), `web/` (browser interface). Persistent cache, injury/context archives, frozen experiments, and prospective ledgers are under `data/`, excluded from Git. Original reports and forecasts are preserved.
+Main files: `server.py` (local HTTP API), `nba/providers.py` (public stats/news), `nba/analytics.py` (3PM calculations), `nba/consensus.py` (no-vig consensus scanner), `nba/odds.py` (optional quotes), `nba/prediction.py` (free Kalshi market data), `nba/storage.py` (cache/archive), `nba/model_v3.py` (multi-season prior experiment), `web/` (browser interface). Persistent cache, injury/context archives, frozen experiments, and prospective ledgers are under `data/`, excluded from Git. Original reports and forecasts are preserved.
+
+## Changes from the original
+
+This workspace (`AGBets`) is an NBA-only copy of CourtSide with the following fixes and improvements:
+
+- **Port & isolation:** Default port moved from `8765` to `8775` (`server.py`, `.env.example`, `Start CourtSide.command`) so it can run alongside the original. NFL and unrelated files were excluded.
+- **Golden behavior-pinning tests & unblocked code edits:** `scripts/capture_golden.py` and `tests/test_golden.py` pin numerical outputs in `tests/fixtures/golden.json` instead of disabling `contextualModel` and `gameProjection` on source-file SHA-256 mismatches (`nba/experimental.py`, `nba/game_research.py`).
+- **Storage dedupe & compaction:** `nba/storage.py` skips duplicate consecutive snapshots for the same cache key and provides `python -m nba.storage --compact data/courtside.sqlite3` (compacting `data/courtside.sqlite3` from 235,794,432 bytes / 393 rows down to 229,064,704 bytes / 353 rows).
+- **Logging, linting, CI, and scheduling:** `server.py` logs full tracebacks to `data/logs/server.log` via a rotating file handler. Added `pyproject.toml` (`ruff` check), `.github/workflows/tests.yml`, `nba/util.py`, collapsible UI warnings, and `scripts/install_launchd.sh` / `scripts/uninstall_launchd.sh` for an optional daily 8:00 a.m. review job (not installed automatically).
+- **Under side + no-vig market math:** `nba/analytics.py::analyze`, `/api/research`, and the UI support both `Over` and `Under` sides plus an optional opposite-side price to compute market hold, no-vig fair probability, and model-vs-market difference.
+- **UI pick tracking & Closing Line Value (CLV):** Added `POST /api/bets`, `POST /api/bets/close`, `nba/bets.py::record_close`, and `closing_line_value()` so picks can be recorded directly from the projection panel with closing line/odds tracking and CLV summary metrics.
+- **10-book consensus scanner:** `nba/consensus.py` compares `hardrockbet_fl` against the median no-vig fair probability of peer sportsbooks (excluding prediction exchanges and stale feeds), expanding `DEFAULT_BOOKS` to 10 books (still 1 region cost in The Odds API). Note: live Odds API verification was skipped because no `ODDS_API_KEY` is configured.
+- **Model v3 research experiment:** `nba/model_v3.py` and [docs/NBA-MODEL-V3.md](docs/NBA-MODEL-V3.md) evaluate EWMA minutes (half-life 5) plus multi-season decayed priors (`s-1` weight 1.0, `s-2` weight 0.5) on `data/history/nba_players_broad.json`. Selection picked `v3_m150_p100_nb10`, improving Brier over the original baseline from `0.115158` to `0.114409` on Evaluation (`95% CI [+0.000286, +0.001188]`) and from `0.121037` to `0.119401` on season 2027 Audit (`95% CI [+0.000953, +0.002271]`).
