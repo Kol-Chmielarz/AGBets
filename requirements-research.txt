@@ -1,0 +1,2 @@
+# Optional model-development dependency; the original research desk is stdlib-only.
+numpy==2.2.6

@@ -1,0 +1,11 @@
+.env
+.env.nfl
+.venv/
+__pycache__/
+*.pyc
+data/*
+data/logs/
+!data/.gitkeep
+node_modules/
+.DS_Store
+.playwright/

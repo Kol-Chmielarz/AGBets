@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101714">
+  <title>CourtSide — NBA research desk</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="CourtSide home"><span class="brand-mark" aria-hidden="true">C<span>•</span></span><span>CourtSide<small>THE RESEARCH DESK</small></span></a>
+      <div class="sidebar-section-label">WORKSPACE</div>
+      <a class="nav-item active" href="#research"><span aria-hidden="true">▥</span> Player props <span class="tag">NBA</span></a>
+      <a class="nav-item" href="#bets"><span aria-hidden="true">✓</span> My picks <span id="bet-count" class="count">—</span></a>
+      <a class="nav-item" href="#model-lab"><span aria-hidden="true">◷</span> Model lab</a>
+      <a class="nav-item" href="#watchlist"><span aria-hidden="true">☆</span> Watchlist <span id="watch-count" class="count">0</span></a>
+      <a class="nav-item" href="#sources"><span aria-hidden="true">◉</span> Data sources</a>
+      <div class="sidebar-divider"></div>
+      <section id="watchlist" class="watchlist"><div class="section-heading"><h2>YOUR WATCHLIST</h2></div><div id="watch-items"><p class="muted small">Save a prop to return to your research.</p></div></section>
+      <div class="sidebar-bottom"><span class="status-dot"></span><span>Local research workspace<small>NBA only · v0.1</small></span></div>
+    </aside>
+    <main>
+      <header class="topbar"><div><span class="breadcrumb">NBA</span><span class="breadcrumb-divider">/</span><span>Player prop research</span></div><div class="topbar-right"><span class="live-pill"><span class="status-dot"></span> AUTO REFRESH</span><span class="timezone">Eastern time</span></div></header>
+      <div class="page-content">
+        <section class="page-heading"><div><div class="eyebrow">EVERY ANGLE. ONE PLACE.</div><h1>Find the context behind the line.</h1><p>Recent form, matchup conditions, and availability — with the sources in view.</p></div><div class="date-controls"><label for="game-date" class="sr-only">Game date</label><input type="date" id="game-date"><button id="refresh" class="button secondary" aria-label="Refresh games and current research">↻ <span>Refresh</span></button></div></section>
+        <div class="schedule-heading"><h2>THE SLATE <span id="games-count"></span></h2><span id="schedule-status" class="muted small" role="status">Loading schedule…</span></div>
+        <div id="games" class="games-strip" aria-label="Select an NBA game"></div>
+        <div id="notice" class="notice hidden" role="status"></div>
+        <section id="bets" class="panel bets-panel" aria-labelledby="bets-title"><div class="panel-heading"><div><span class="eyebrow">ONE UNIT PER PICK</span><h2 id="bets-title">My picks</h2></div><button id="refresh-bets" class="button secondary">↻ Check results</button></div><div id="bets-summary" class="bets-summary"></div><p id="bets-status" class="tiny-note" role="status">Loading your recorded picks…</p><div id="bets-content"></div><p class="bets-disclaimer">Flat 1 unit per pick; parlays and actual cash results are not tracked. Results use the recorded line and published game statistics.</p></section>
+        <section id="game-matchup" class="panel matchup-panel hidden"><div class="panel-heading"><div><span class="eyebrow">MONEYLINE · SPREAD · TOTAL</span><h2 id="matchup-title">Game matchup</h2></div><span class="subtle-pill">Recent team form</span></div><div id="matchup-content"></div></section>
+        <section id="model-lab" class="panel model-lab"><div class="panel-heading"><div><span class="eyebrow">MEASURE BEFORE PROMOTING</span><h2>Model lab <span class="market-badge">3PM</span></h2></div><button id="refresh-model" class="button secondary">↻ Refresh results</button></div><div id="model-content" role="status"><p class="muted small">Checking for completed historical model comparisons…</p></div><div id="contextual-experiment" class="contextual-experiment" role="status"><p class="muted small">Checking contextual model experiments…</p></div></section>
+        <section id="research" class="research-layout">
+          <div class="research-main">
+            <section class="panel prop-builder"><div class="panel-heading"><div><span class="eyebrow">START YOUR RESEARCH</span><h2>Three-pointers made <span class="market-badge">3PM</span></h2></div><span class="subtle-pill">Pregame</span></div>
+              <form id="research-form"><div class="selection-grid"><div class="field"><label for="team">Team</label><select id="team" disabled><option>Select a game</option></select></div><div class="field player-field"><label for="player-search">Find a player</label><input id="player-search" type="search" placeholder="Search this roster…" autocomplete="off" disabled><label for="player" class="sr-only">Player</label><select id="player" disabled><option>Select a team</option></select></div></div>
+                <div class="line-grid"><div class="field"><label for="line">Prop line</label><div class="input-unit"><input id="line" type="number" min="0" max="30" step="0.5" value="2.5" required><span>3PM</span></div></div><div class="field"><label for="odds">Over odds <span class="label-hint">American</span></label><input id="odds" type="number" min="-10000" max="10000" step="1" value="-110" required></div><div class="field"><label for="minutes">Minutes scenario <span class="label-hint">optional</span></label><input id="minutes" type="number" min="1" max="60" step="0.5" placeholder="Recent baseline"></div><button id="analyze" type="submit" class="button primary" disabled>Analyze prop <span aria-hidden="true">↗</span></button></div>
+              </form><div class="form-footnote">Enter the line and price you see at your sportsbook. A saved prop is a research bookmark.</div>
+            </section>
+            <div id="research-status" class="research-status" role="status"></div>
+            <section id="research-empty" class="panel empty-research"><div class="court-illustration" aria-hidden="true"><span></span></div><h2>A better look before the bet.</h2><p>Choose a game and player, enter your three-point line, and open the research.</p><div class="empty-tags"><span>SHOOTING VOLUME</span><span>MINUTES</span><span>MATCHUP</span><span>AVAILABILITY</span></div></section>
+            <div id="research-results" class="hidden">
+              <section class="player-heading"><div class="player-identity"><div id="player-avatar" class="player-avatar"></div><div><div id="player-meta" class="eyebrow"></div><h2 id="player-name"></h2><p id="analyzed-line"></p></div></div><button id="save-prop" class="button secondary">☆ Save prop</button></section>
+              <div id="stat-cards" class="stat-cards"></div>
+              <section class="panel chart-panel"><div class="panel-heading"><div><h2>Recent three-point form</h2><p id="chart-subtitle" class="muted small"></p></div><div class="chart-legend"><span><i class="legend-dot green"></i>Over</span><span><i class="legend-dot gray"></i>Under / push</span></div></div><div id="form-chart" class="form-chart" role="img"></div><div id="streak" class="chart-caption"></div></section>
+              <div class="two-columns"><section class="panel compact-panel"><div class="panel-heading"><h2>By the numbers</h2><span class="muted small">Historical</span></div><div id="windows"></div></section><section class="panel compact-panel"><div class="panel-heading"><h2>Situational splits</h2><span class="muted small">This sample</span></div><div id="splits"></div></section></div>
+              <section class="panel projection-panel"><div class="panel-heading"><div><span class="eyebrow">EXPERIMENTAL PROJECTION</span><h2 id="projection-model-name">Current model estimate</h2></div><span class="warning-pill">Not market-validated</span></div><div id="projection"></div><p class="method-note">Historical checks and active-model status appear in <a href="#model-lab">Model lab</a>. These experimental probabilities do not establish a betting edge. Injury and matchup context are shown separately, not automatically priced in.</p></section>
+              <section id="contextual-projection" class="panel projection-panel contextual-projection hidden"><div class="panel-heading"><div><span class="eyebrow">CONTEXTUAL CHALLENGER</span><h2>Experimental comparison</h2></div><span class="warning-pill">Not active</span></div><div id="contextual-projection-content"></div></section>
+              <section id="rotation-context" class="panel rotation-panel"><div class="panel-heading"><div><span class="eyebrow">OBSERVED TEAM HISTORY</span><h2>Rotation & teammate context</h2></div><span class="subtle-pill">Descriptive</span></div><div id="rotation-context-content"><p class="muted small">Rotation history will load with your player research.</p></div></section>
+              <section class="panel game-log-panel"><div class="panel-heading"><h2>Game log</h2><button class="text-button" id="toggle-log">Show all</button></div><div class="table-scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>MIN</th><th>3PM</th><th>3PA</th><th>PTS</th><th>REB</th><th>AST</th><th>Line result</th></tr></thead><tbody id="game-log"></tbody></table></div></section>
+            </div>
+          </div>
+          <aside class="context-column"><section class="panel context-panel"><div class="panel-heading"><h2>Matchup context</h2><span class="context-icon" aria-hidden="true">◎</span></div><div id="context-content"><div class="context-empty"><p>Opponent defense, rest days, and possible defensive matchups will appear here.</p><span class="muted small">Select a player to get started.</span></div></div></section><section class="panel context-panel"><div class="panel-heading"><h2>Availability & updates</h2><span class="context-icon" aria-hidden="true">＋</span></div><div id="injuries"><p class="muted small">Injuries and team news will load with your research.</p></div><div id="news"></div></section><section id="odds-panel" class="panel context-panel"><div class="panel-heading"><h2>Game markets & props</h2></div><p class="muted small">Moneyline, spread, total, and available threes markets. Refresh on demand to conserve your API budget.</p><button id="load-odds" class="button secondary odds-load" disabled>Load sportsbook lines ↗</button><div id="odds-content"><p class="tiny-note">Hard Rock Florida · DraftKings · Bovada<br>Exchange markets are labeled separately.</p></div><button id="load-prediction" class="button secondary odds-load" disabled>Load Kalshi game contracts ↗</button><div id="prediction-content"></div><details class="manual-odds"><summary>Manual price calculator</summary><label for="manual-price">American odds for your side</label><input id="manual-price" type="number" value="-110" step="1"><p id="manual-break-even" class="tiny-note"></p><p class="tiny-note">Applies to moneylines, spreads, and totals. Shows the break-even rate among resolved bets, not a prediction.</p></details></section><section id="sources" class="panel context-panel source-panel"><div class="panel-heading"><h2>Data & freshness</h2></div><div id="provider-status"></div><div id="source-list"></div><p class="source-note">Retrieval time is when this app fetched a response. It does not guarantee the source has published its latest update.</p></section></aside>
+        </section>
+        <footer>Built for informed research. Historical hit rates and model estimates do not guarantee future results.<span id="last-refresh"></span></footer>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+</body>
+</html>

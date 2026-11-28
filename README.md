@@ -1,0 +1,90 @@
+# CourtSide · NBA research desk
+
+A working local NBA research app for **Hard Rock Bet Florida**, player props, moneylines, spreads, and totals. Built November 27, 2026. Free public data works without an account. The detailed player model currently covers **three-pointers made**; broader prop models are on the roadmap.
+
+## Open it
+
+Double-click **Start CourtSide.command**, or run:
+
+```sh
+cd '/Users/kolchmielarz/Downloads/AGBets'
+python3 server.py --open
+```
+
+Open [http://127.0.0.1:8775](http://127.0.0.1:8775). Requires Python 3.10+ with system timezone data; no Node build or API key is needed for the baseline app. The optional contextual experiment uses NumPy from `requirements-research.txt` (installed in this workspace). Tested on Python 3.13 / macOS. Keep the terminal running; Ctrl-C stops the server. The app binds to your Mac's loopback interface, so it is not publicly hosted or accessible from your phone. `--port 8776` chooses another port; the launcher uses 8775.
+
+## What works now
+
+- **Game slate:** date selection, current game state/scores, and automatic refresh while the page is visible.
+- **Game comparisons:** each team's recent ten completed regular-season games, scoring for/against, margins, totals, win/loss record, and rest. Separate experimental margin/total estimates now appear beside a recent-scoring baseline, with historical error evidence. They are not calibrated moneyline/cover probabilities; [game-model results](docs/NBA-GAME-RESULTS.md) show inconsistent improvement.
+- **3PM research:** choose a team/player and enter your book's line and Over price. See game logs, 5/10/20-game and season averages, attempts, minutes, historical Over/Under/push counts, home/away/opponent splits, and the current streak against your entered line.
+- **Matchup context:** opponent threes allowed and attempts allowed from recent completed boxscores, injury reports, team headlines, rest/back-to-backs, and opposing depth-chart candidates.
+- **Rotation and teammate context:** both teams’ recent starts and minutes, changes across five-game windows, starter/bench splits, and player performance when a teammate explicitly played versus did not play. Sample counts, unknown participation, current roster filtering and archive freshness are shown; these are descriptive whole-game associations. See [rotation data notes](docs/NBA-ROTATION-CONTEXT.md).
+- **Broader historical checks:** 58,605 player appearances across 747 players, with prior-defined usage/shooting strata and frozen-model comparisons. See [broader validation](docs/NBA-BROAD-VALIDATION.md).
+- **Minutes scenarios:** change projected minutes and see how the simple baseline changes.
+- **Model lab:** original evaluation plus corrected contextual ablations, minutes-strategy comparison, source coverage and a separate experimental live projection. The original remains active; the selected minutes/count challenger is being tested prospectively.
+- **My picks:** a separate one-unit win/loss scorecard for selections you report as played. Original lines and corrected odds stay fixed; final scores/statistics determine results. Parlays and actual cash amounts are excluded. Use **Check results** or the daily 8 a.m. review. See [pick-tracker rules](docs/NBA-PICK-TRACKER.md).
+- **Saved props:** local watchlist bookmarks retain the player, game, line, price, and minutes scenario. These are not placed bets.
+- **Source provenance:** links, retrieval times, publication times where supplied, partial-data warnings, and stale-cache flags. No invented demonstration stats.
+- **Optional sportsbook feed:** server-side Odds API adapter requests moneylines, spreads, totals and player threes across Hard Rock Florida, DraftKings, Bovada, and listed prediction exchanges. Explicit button presses only; no paid background polling.
+- **Free Kalshi quotes:** read-only game-winner contracts matched to the exact teams and Eastern game date. Shows YES/NO ask prices, displayed size, retrieval time, and settlement rules. No account or key required. Missing, ambiguous, inactive, or stale quotes are withheld. These are reference quotes, not a fee-adjusted best-price recommendation.
+- **Local archive:** SQLite stores source responses and research observations for future as-of evaluation. It only records data when the app requests it; this is not an unattended 24/7 collector.
+
+## Optional odds connection, within your $50/month budget
+
+The current researched first choice is **The Odds API's $30/month 20K plan**, after testing its free key against your actual Florida markets. A listed bookmaker does not guarantee every NBA prop is available. Provider details, exact keys, pricing links and quota calculations are in [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md).
+
+1. Obtain your own key from [The Odds API](https://the-odds-api.com/). Nothing has been purchased or registered for you.
+2. Copy `.env.example` to `.env` and enter the key locally:
+
+   ```text
+   ODDS_API_KEY=your_key_here
+   ODDS_BOOKMAKERS=hardrockbet_fl,draftkings,bovada,kalshi,polymarket_us,polymarket
+   ```
+
+3. Restart the server and use **Load sportsbook lines** for a selected game.
+
+Keys remain on the server and are excluded from Git. The app uses the authentication header, not a URL containing your key. Each uncached event request costs up to four credits for the four requested market types with at most ten explicit books. Event odds are cached for two minutes. Check your vendor dashboard for actual usage; quote refresh does not create a trade. The authenticated connector is implemented and tested with fixtures but cannot be live-verified without a key.
+
+Hard Rock Florida is `hardrockbet_fl`; generic `hardrockbet` is a different state feed. Exchange quotes remain separate: contract settlement, fees, liquidity, and executable price can differ from sportsbook bets. The app never places wagers.
+
+## How the 3PM baseline works
+
+```text
+Expected threes = projected minutes × recent attempts/minute × stabilized shooting percentage
+
+Projected minutes = last five eligible appearances' average, unless you enter a scenario
+Recent attempts/minute = sum(3PA) / sum(minutes), last twenty eligible appearances
+Stabilized shooting percentage = (season 3PM + 36) / (season 3PA + 100)
+Count distribution = Poisson(expected threes)
+```
+
+The 36% rate and 100-attempt prior are fixed transparent assumptions, not a fitted league estimate. At least five appearances are required. Integer lines include push probability. American prices are for **Over**; the probability gap uses the model's Over probability conditional on no push versus the price's break-even probability. Expected value, if shown, refunds pushes.
+
+This model is **experimental** and does not price injuries, opponent strength, rotations, shooting location, lineup changes, or live remaining time. Its first chronological historical comparison is complete, but a positive model/price gap is not a demonstrated betting edge. Historical sportsbook offers are not present. A separate contextual experiment now joins archived official pregame availability and historical team context; it has not replaced the active baseline. See [docs/NBA-BACKTEST.md](docs/NBA-BACKTEST.md) for measured results and [docs/NBA-REVIEW-WORKFLOW.md](docs/NBA-REVIEW-WORKFLOW.md) for the daily review and prospective paper forecasts. See [contextual results](docs/NBA-CONTEXT-RESULTS.md) for the new comparison.
+
+Run a complete bounded review with `python3 -m nba.review`. Reviews refresh outcomes, preserve test-exposure history, grade previously recorded forecasts, and save new pregame forecasts. Model updates must earn promotion using fresh evidence; repeated old-data tests do not automatically replace the active model.
+
+## Data boundaries that matter
+
+- The current free integration uses **undocumented public ESPN feeds**, which may be delayed or change without notice. Official NBA injury PDFs are now downloaded, parsed, and indexed by their printed publication timestamps. The archive already contained 477 reports at the initial live refresh; daily snapshots do not capture every historical revision. Opening a current pregame matchup or analyzing a prop checks the official report at most once every five minutes, and the daily review uses the same guarded refresh. Transport failures get one bounded retry; failures retain the prior source timestamp and an explicit warning. See [injury-data details](docs/NBA-INJURY-DATA.md). NBA CDN returned 403 during research, so it is not advertised as a working fallback.
+- Scoreboard cache: 30 seconds; ESPN injuries: 60 seconds; official injury index check: five minutes when a pregame view is requested; player logs and schedules: five minutes; rosters: fifteen minutes; completed boxscores: six hours. Browser polling is slower than some server caches: the slate every minute, selected research every two minutes, and game comparison every five minutes, visible tab only. Odds and Kalshi quotes refresh on demand. None of these intervals guarantees upstream latency.
+- A retrieved timestamp is not a source-update timestamp. Unknown source freshness stays unknown. Stale responses can remain visible during outages, carrying their original retrieval time and a warning.
+- DNPs, zero-minute appearances and missing shooting values do not become zero-performance games. All averages show sample sizes.
+- Player and opponent game samples exclude the selected game and later games using Eastern calendar dates. Current injuries, news and rosters are **not historical pregame records**. Looking at an old game is not a backtest.
+- Rest is based on completed regular-season history. Where a future intervening game or postseason schedule makes that history insufficient, rest is withheld and a warning explains why.
+- Opponent defense is recent team allowance, not a positional rank or individual defender effect. Depth-chart names are **candidates**, not confirmed starters or assignments. No injury listed does not establish health.
+- Historical context through November 28 includes 2,741 regular-season games, two Cup-final workload records, estimated pace, per-possession opponent allowance, prior starts, minutes variation, rest, and archived absence-role weights. Still missing: confirmed future lineups/assignments, shot-location/tracking models, lineup/on-off effects, travel, referee effects, live remaining-game modeling, more player markets, and timestamped offers/line movement. Missing inputs remain explicit.
+
+## Development and checks
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile server.py nba/*.py
+```
+
+The tests cover Eastern-date cutoffs, DNP/missing data, opponent scoring direction, injury identity, future/postseason rest limitations, integer-line pushes, odds math, stale cache provenance, secret handling, watchlist persistence, and provider mapping.
+
+See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the first version's live and browser checks and remaining validation gaps.
+
+Main files: `server.py` (local HTTP API), `nba/providers.py` (public stats/news), `nba/analytics.py` (3PM calculations), `nba/odds.py` (optional quotes), `nba/prediction.py` (free Kalshi market data), `nba/storage.py` (cache/archive), `web/` (browser interface). Persistent cache, injury/context archives, frozen experiments, and prospective ledgers are under `data/`, excluded from Git. Original reports and forecasts are preserved.
