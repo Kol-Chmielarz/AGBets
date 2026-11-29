@@ -9,3 +9,4 @@ data/logs/
 node_modules/
 .DS_Store
 .playwright/
+Bet_Tracker.xlsx
