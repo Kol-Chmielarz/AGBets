@@ -90,6 +90,8 @@ class Application:
         tasks = {"injuries": lambda: self.provider.injuries(),
                  "official_injuries": lambda: official_matchup(event, history_dir=ROOT / "data" / "nfl-history", injury_dir=ROOT / "data" / "nfl-injuries"),
                  "weather": lambda: game_weather(self.cache, event)}
+        if hasattr(self.provider, "free_props"):
+            tasks["free_props"] = lambda: self.provider.free_props(event_id)
         for team in teams:
             if team and team.get("id"):
                 tid = team["id"]
@@ -256,6 +258,8 @@ class Application:
             return {"context": context, "analysis": analyze_spread(rows, arg("line", "-3.5"))}
         if path == "/api/odds":
             return self.provider.odds_props(arg("event"), arg("market")) if arg("market") else self.provider.odds(arg("event"))
+        if path == "/api/free-props":
+            return self.provider.free_props(arg("id"))
         if path == "/api/prediction":
             event = self.provider.game(arg("id"))["data"]["event"]
             return PredictionService(self.cache).for_game(event)

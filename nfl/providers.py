@@ -14,8 +14,21 @@ from nfl.consensus import scan_events
 
 SITE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
 COMMON = "https://site.web.api.espn.com/apis/common/v3/sports/football/nfl"
+CORE = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl"
 ODDS = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
 DEFAULT_BOOKS = "hardrockbet_fl,draftkings,fanduel,betmgm,williamhill_us,pinnacle,bovada,kalshi,polymarket_us,polymarket"
+ESPN_PROP_TYPE_MAP = {
+    "8": "passing_yards",
+    "9": "completions",
+    "10": "passing_tds",
+    "11": "rushing_attempts",
+    "12": "rushing_yards",
+    "13": "receiving_yards",
+    "14": "receptions",
+    "15": "interceptions",
+    "16": "passing_attempts",
+    "20": "rushing_receiving_yards",
+}
 
 STAT_NAMES = {
     "completions": "completions", "passingAttempts": "passing_attempts",
@@ -440,3 +453,65 @@ class NFLProvider:
         return {"data": {"events": events, "consensus": consensus, "configured": True,
                          "bookmakers": bookmakers.split(","),
                          "notice": "Book, market and state coverage varies; compare bookmaker last_update with your ticket. Calls consume provider credits. Exchange contract prices and settlement rules require separate interpretation."}, "meta": meta}
+
+    def free_props(self, event_id, provider_id=100):
+        """Free public DraftKings player prop lines from ESPN Core API (main O/U lines)."""
+        event_id = _id(event_id, "event ID")
+        provider_id = _id(provider_id, "provider ID")
+        props = []
+        by_player = {}
+        seen = set()
+        meta = {"source": "ESPN Core / DraftKings props (unofficial)", "stale": False}
+        for page in (1, 2):
+            raw, page_meta = self._fetch(
+                f"/events/{event_id}/competitions/{event_id}/odds/{provider_id}/propBets",
+                ttl=120,
+                params={"limit": 250, "page": page},
+                base=CORE,
+                source="ESPN Core / DraftKings props (unofficial)",
+            )
+            meta = page_meta or meta
+            if not isinstance(raw, dict) or not raw.get("items"):
+                break
+            for item in raw.get("items", []):
+                if not isinstance(item, dict):
+                    continue
+                type_id = str((item.get("type") or {}).get("id") or "")
+                market = ESPN_PROP_TYPE_MAP.get(type_id)
+                if not market:
+                    continue
+                cur_val = _number(((item.get("current") or {}).get("target") or {}).get("value"))
+                if cur_val is None:
+                    continue
+                aref = str((item.get("athlete") or {}).get("$ref") or "")
+                match = re.search(r"/athletes/([0-9]{1,12})", aref)
+                if not match:
+                    continue
+                athlete_id = match.group(1)
+                if (athlete_id, market) in seen:
+                    continue
+                seen.add((athlete_id, market))
+                open_val = _number(((item.get("open") or {}).get("target") or {}).get("value"))
+                move = round(cur_val - open_val, 2) if open_val is not None else None
+                entry = {
+                    "athlete_id": athlete_id,
+                    "market": market,
+                    "line": cur_val,
+                    "open_line": open_val,
+                    "move": move,
+                    "last_updated": item.get("lastUpdated"),
+                }
+                props.append(entry)
+                by_player.setdefault(athlete_id, {})[market] = entry
+            if int(raw.get("pageCount") or 1) <= page:
+                break
+        return {
+            "data": {
+                "event_id": event_id,
+                "provider": "DraftKings (ESPN Core)",
+                "props": props,
+                "by_player": by_player,
+                "notice": "Reference lines from ESPN Core (DraftKings); verify exact price and line on Hard Rock Florida before betting.",
+            },
+            "meta": meta,
+        }

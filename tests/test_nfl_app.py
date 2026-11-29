@@ -332,6 +332,56 @@ class AppRouteTests(unittest.TestCase):
         if result["available"]:
             self.assertIn("markets", result["report"])
 
+    def test_free_props_parses_multipage_dedupes_and_handles_empty(self):
+        page1 = {
+            "pageCount": 2,
+            "items": [
+                {
+                    "type": {"id": "12", "name": "Total Rushing Yards (incl. overtime)"},
+                    "athlete": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/athletes/4426385?lang=en"},
+                    "current": {"target": {"value": 77.5}},
+                    "open": {"target": {"value": 75.5}},
+                    "lastUpdated": "2026-11-29T15:00Z",
+                },
+                {
+                    "type": {"id": "12", "name": "Total Rushing Yards (incl. overtime)"},
+                    "athlete": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/athletes/4426385?lang=en"},
+                    "current": {"target": {"value": 90.0}},  # alt line duplicate should be ignored
+                },
+                {
+                    "type": {"id": "31", "name": "Anytime Touchdown Scorer"},  # unmapped type ignored
+                    "athlete": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/athletes/4426385?lang=en"},
+                    "current": {},
+                },
+            ],
+        }
+        page2 = {
+            "pageCount": 2,
+            "items": [
+                {
+                    "type": {"id": "13", "name": "Total Receiving Yards (incl. overtime)"},
+                    "athlete": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/athletes/4262921?lang=en"},
+                    "current": {"target": {"value": 86.5}},
+                    "open": {"target": {"value": 85.5}},
+                }
+            ],
+        }
+        with patch.object(self.app.provider, "_fetch", side_effect=[(page1, {"stale": False}), (page2, {"stale": False})]):
+            out = self.app.get("/api/free-props", {"id": ["401873084"]})
+        self.assertEqual(len(out["data"]["props"]), 2)
+        bijan = out["data"]["by_player"]["4426385"]["rushing_yards"]
+        self.assertEqual(bijan["line"], 77.5)
+        self.assertEqual(bijan["move"], 2.0)
+        self.assertEqual(out["data"]["by_player"]["4262921"]["receiving_yards"]["line"], 86.5)
+
+        with patch.object(self.app.provider, "_fetch", return_value=({}, {"stale": True, "error": "404"})):
+            empty = self.app.get("/api/free-props", {"id": ["401873084"]})
+        self.assertEqual(empty["data"]["props"], [])
+        self.assertEqual(empty["data"]["by_player"], {})
+
+        with self.assertRaises(ValueError):
+            self.app.get("/api/free-props", {"id": ["../bad"]})
+
     def test_invalid_route_identifiers_do_not_reach_network(self):
         with patch.object(self.app.cache, "fetch_json") as fetch:
             for path, params in (("/api/game", {"id": ["../bad"]}), ("/api/spread", {"team": ["../bad"]}), ("/api/game", {"id": ["1"], "season": ["1700"]})):
