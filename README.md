@@ -1,13 +1,50 @@
-# CourtSide · NBA research desk
+# AGBets — NBA (CourtSide) & NFL (Fieldbook) Research & Bet Tracker
 
-A working local NBA research app for **Hard Rock Bet Florida**, player props, moneylines, spreads, and totals. Built November 27, 2026. Free public data works without an account. The detailed player model currently covers **three-pointers made**; broader prop models are on the roadmap.
+A local sports research workbench and unit bet tracker for **NBA** (port `8775`) and **NFL** (port `8776`, see [NFL-README.md](NFL-README.md)), built around free public data feeds (ESPN, NBA/NFL official injury reports, nflverse, Open-Meteo kickoff weather, Kalshi game contracts, and ESPN Core DraftKings reference prop lines). It never places wagers automatically.
+
+---
+
+## Results So Far (Unit Ledger)
+
+*Last updated: November 29, 2026 (pre-kickoff NFL Week 12 · tracked in units; primary focus on straight bets).*
+
+| Bucket | Record | Win % | Risked (Settled) | Net Units | ROI | Pending |
+| :--- | :---: | ---: | ---: | ---: | ---: | :--- |
+| **Straight Bets (Primary)** | **2–1** | 66.7% | `3.00u` | **+0.91u** | **+30.3%** | `5` (`4.75u`) |
+| **Parlays / SGPs (Fun)** | **0–1** | 0.0% | `0.50u` | **-0.50u** | -100.0% | `2` (`1.75u`) |
+| **Combined Settled** | **2–2** | 50.0% | `3.50u` | **+0.41u** | **+11.7%** | `7` (`6.50u`) |
+
+### Completed Bets (`2026-11-28` · NBA)
+
+| Type | Game | Pick | Odds | Units | Result | Net | Notes |
+| :--- | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| Straight | `ORL @ WSH` | Tristan da Silva Over 2.5 3PM | `+100` | `1.00u` | **Win** | `+1.00u` | `6/11` 3PT (`ORL 116–91`) |
+| Straight | `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
+| Straight | `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); line moved ~4 pts after Powell/Giddey Out |
+| SGP | `IND @ CHI` | Nembhard 6+ AST / Zubac 10+ REB / Siakam 20+ PTS | `+300` | `0.50u` | **Loss** | `-0.50u` | Nembhard `9` AST ✅, Zubac `16` REB ✅, Siakam `14` PTS ❌ |
+
+### Pending Bets (`2026-11-29` · NFL Week 12)
+
+*(User's placed card — will be graded alongside the AI Baseline card after tonight's games to measure whether manual adjustments improved ROI.)*
+
+| Type | Game | Pick | Odds | Units | Status |
+| :--- | :--- | :--- | ---: | ---: | :---: |
+| Straight | `NO @ CIN` | Chase Brown Over 42.5 Rush Yds | `-115` | `1.00u` | Pending |
+| Straight | `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-115` | `1.00u` | Pending |
+| Straight | `NO @ CIN` | NO @ CIN Under 48.5 | `-120` | `1.00u` | Pending |
+| Straight | `BAL @ HOU` | Texans -6.5 vs Ravens | `-110` | `1.00u` | Pending |
+| Straight | `NO @ CIN` | Tyler Shough Anytime TD (No-Sweat) | `+425` | `0.75u` | Pending |
+| 2-Leg | `NYJ@MIA / TEN@JAX` | Braelon Allen O45.5 Rush + Trevor Lawrence O256.5 Pass | `+250` | `1.00u` | Pending |
+| 3-Leg | `ATL@MIN / NYG@IND / SEA@SF` | Bijan Robinson O77.5 Rush + Jonathan Taylor U80.5 Rush + Seahawks ML | `+428` | `0.75u` | Pending |
+
+---
 
 ## Open it
 
 Double-click **Start CourtSide.command**, or run:
 
 ```sh
-cd '/Users/kolchmielarz/Downloads/AGBets'
+cd AGBets
 python3 server.py --open
 ```
 
@@ -92,7 +129,7 @@ Main files: `server.py` (local HTTP API), `nba/providers.py` (public stats/news)
 
 ## Changes from the original
 
-This workspace (`AGBets`) contains both **CourtSide (NBA, port `8775`)** and **Fieldbook (NFL, port `8776`)** copied from `/Users/kolchmielarz/Documents/ChatGPT/Bets` with the following fixes and improvements (trading files excluded):
+This workspace (`AGBets`) contains both **CourtSide (NBA, port `8775`)** and **Fieldbook (NFL, port `8776`)**, refactored from an initial prototype with the following fixes and improvements (plus `scripts/build_bet_tracker.py` for generating a local multi-sport `Bet_Tracker.xlsx`):
 
 ### NBA (CourtSide · port `8775`)
 

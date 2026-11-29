@@ -10,7 +10,7 @@ The eight configurations were fixed before test scoring. Selection used 3,304 va
 
 ## Bounded review run
 
-From `/Users/kolchmielarz/Documents/ChatGPT/Bets`:
+From the project root:
 
 ```sh
 python3 -m nba.review

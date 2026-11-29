@@ -31,4 +31,4 @@ Positive MAE change means lower prediction error than the last-five mean. Negati
 
 Run `python3 run_nfl_backtest.py`. The existing `model.json` is reused, so reruns do not tune methods or intervals on 2026. Each run saves a separate report and prediction CSV in `data/nfl-backtest/runs/`; `report.json` points to the latest. Updated historical source files and their hashes are recorded. For future development, define new candidates using the development partition and reserve a new untouched evaluation period before promotion.
 
-Latest predictions: `/Users/kolchmielarz/Documents/ChatGPT/Bets/data/nfl-backtest/runs/20261127T203749332917Z-017e20d2-predictions.csv`
+Latest predictions: `data/nfl-backtest/runs/20261127T203749332917Z-017e20d2-predictions.csv`
