@@ -124,6 +124,11 @@ class Application:
             if not report.exists():
                 return {"available": False, "notice": "The workload, defense and injury comparison has not finished yet."}
             return {"available": True, "report": json.loads(report.read_text())}
+        if path == "/api/model/v3/report":
+            report = ROOT / "data" / "nfl-model-v3" / "latest.json"
+            if not report.exists():
+                return {"available": False, "notice": "The Vegas, roof and QB-continuity Model v3 evaluation has not finished yet."}
+            return {"available": True, "report": json.loads(report.read_text())}
         if path == "/api/model/prospective":
             from nfl.paper import PaperJournal
             report = ROOT / "data" / "nfl-review" / "report.json"
@@ -188,6 +193,7 @@ class Application:
                 opportunities = self.opportunities.player(usage["data"]["gsis_id"], season, cutoff_value or utcnow())
             prediction = None
             candidate = None
+            v3_pred = None
             try:
                 from nfl.model import forecast
                 prediction = forecast([{**r, "position": arg("position")} for r in rows], arg("market", "completions"), before=cutoff_value)
@@ -201,12 +207,32 @@ class Application:
                     pass
                 except (ValueError, OSError, KeyError) as exc:
                     candidate = {"available": False, "notes": [f"Research model unavailable: {exc}"]}
-            if candidate and candidate.get("availability") == "reported_out" and prediction:
-                # Current research must not display a conditional legacy estimate
-                # beside an explicit timestamp-eligible Out designation.
-                prediction = {**prediction, "mean": None, "interval": None, "eligible": False,
-                              "availability": "reported_out",
-                              "warnings": ["Forecast withheld: a timestamp-eligible report lists this player Out. Historical stats remain available; a DNP is not assigned zero."]}
+                try:
+                    from nfl.model_v3 import forecast_v3
+                    v3_pred = forecast_v3(
+                        usage["data"]["gsis_id"],
+                        arg("market", "completions"),
+                        arg("game"),
+                        team=arg("team"),
+                        line=arg("line", "20.5"),
+                        side=arg("side", "over"),
+                        odds=arg("odds"),
+                        opposite_odds=arg("opposite_odds"),
+                    )
+                except ImportError:
+                    pass
+                except (ValueError, OSError, KeyError) as exc:
+                    v3_pred = {"available": False, "notes": [f"V3 research model unavailable: {exc}"]}
+            if candidate and candidate.get("availability") == "reported_out":
+                if prediction:
+                    # Current research must not display a conditional legacy estimate
+                    # beside an explicit timestamp-eligible Out designation.
+                    prediction = {**prediction, "mean": None, "interval": None, "eligible": False,
+                                  "availability": "reported_out",
+                                  "warnings": ["Forecast withheld: a timestamp-eligible report lists this player Out. Historical stats remain available; a DNP is not assigned zero."]}
+                if v3_pred:
+                    v3_pred = {"available": False, "mean": None, "availability": "reported_out",
+                               "notes": ["Forecast withheld: a timestamp-eligible report lists this player Out."]}
             if current_roster and current_roster["data"].get("status") != "listed_active":
                 reason = "Upcoming-game preview withheld: the current source does not confirm this player as active on the selected team's roster. Historical stats remain available. This does not assign a DNP or a zero outcome."
                 if prediction:
@@ -218,7 +244,11 @@ class Application:
                                  "projected_snaps": None, "operational_withheld": True,
                                  "availability": candidate.get("availability"),
                                  "notes": [*(candidate.get("notes") or []), reason]}
-            return {"log": log, "analysis": result, "usage": usage, "tracking": tracking, "opportunities": opportunities, "current_availability": current_availability, "current_roster": current_roster, "forecast": prediction, "candidate_forecast": candidate, "cutoff": arg("before") or cutoff_value,
+                if v3_pred:
+                    v3_pred = {"available": False, "mean": None, "operational_withheld": True,
+                               "availability": v3_pred.get("availability"),
+                               "notes": [*(v3_pred.get("notes") or []), reason]}
+            return {"log": log, "analysis": result, "usage": usage, "tracking": tracking, "opportunities": opportunities, "current_availability": current_availability, "current_roster": current_roster, "forecast": prediction, "candidate_forecast": candidate, "v3_forecast": v3_pred, "cutoff": arg("before") or cutoff_value,
                     "cutoff_notice": "Filters game dates only. Source data retrieved today can contain later corrections; this is not a reconstructed pregame information set."}
         if path == "/api/spread":
             context = team_context(self.cache, arg("team"), season, arg("before"))

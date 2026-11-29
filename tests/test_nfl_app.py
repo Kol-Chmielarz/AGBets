@@ -214,11 +214,15 @@ class AppRouteTests(unittest.TestCase):
         self.app.history = Mock()
         self.app.history.player.return_value = {"data": {"gsis_id": "fixture-player"}}
         with patch("nfl.model.forecast", return_value={"mean": 22, "interval": {"lower": 15, "upper": 30}, "eligible": True}), \
-             patch("nfl.model_v2.forecast_v2", return_value={"available": False, "availability": "reported_out"}):
+             patch("nfl.model_v2.forecast_v2", return_value={"available": False, "availability": "reported_out"}), \
+             patch("nfl.model_v3.forecast_v3", return_value={"available": True, "mean": 22.4}):
             result = self.app.get("/api/player", {"id": ["1"], "season": ["2026"], "game": ["123"], "before": ["2026-11-29T18:00:00Z"], "line": ["20.5"]})
         self.assertIsNone(result["forecast"]["mean"])
         self.assertIsNone(result["forecast"]["interval"])
         self.assertEqual(result["forecast"]["availability"], "reported_out")
+        self.assertFalse(result["v3_forecast"]["available"])
+        self.assertIsNone(result["v3_forecast"]["mean"])
+        self.assertEqual(result["v3_forecast"]["availability"], "reported_out")
         self.assertEqual(result["analysis"]["season"]["n"], 3)
 
     def test_invalid_cutoff_is_rejected_instead_of_ignoring_filter(self):
@@ -251,7 +255,8 @@ class AppRouteTests(unittest.TestCase):
                 self.app.history.player.return_value = {"data": {"gsis_id": "00-0036212"}}
                 with patch("run_nfl.datetime", wraps=datetime) as clock, \
                      patch("nfl.model.forecast", return_value={"mean": 20, "eligible": True}), \
-                     patch("nfl.model_v2.forecast_v2", return_value={"available": True, "mean": 21, "projected_snaps": 50, "features": {"projected_snaps": 50}, "baseline_mean5": 20}):
+                     patch("nfl.model_v2.forecast_v2", return_value={"available": True, "mean": 21, "projected_snaps": 50, "features": {"projected_snaps": 50}, "baseline_mean5": 20}), \
+                     patch("nfl.model_v3.forecast_v3", return_value={"available": True, "mean": 21.5, "over_probability": 0.58}):
                     clock.now.return_value = datetime(2026, 11, 28, tzinfo=timezone.utc)
                     result = self.app.get("/api/player", {"id": ["1"], "season": ["2026"], "game": ["123"], "team_id": ["1"], "before": ["2026-11-29T18:00:00Z"]})
                 self.app.provider.player_roster_status.assert_called_once_with("1", "1")
@@ -260,6 +265,8 @@ class AppRouteTests(unittest.TestCase):
                 if status == "listed_active":
                     self.assertEqual(result["forecast"]["mean"], 20)
                     self.assertEqual(result["candidate_forecast"]["mean"], 21)
+                    self.assertTrue(result["v3_forecast"]["available"])
+                    self.assertEqual(result["v3_forecast"]["mean"], 21.5)
                 else:
                     self.assertIsNone(result["forecast"]["mean"])
                     self.assertFalse(result["candidate_forecast"]["available"])
@@ -268,6 +275,9 @@ class AppRouteTests(unittest.TestCase):
                     self.assertTrue(result["candidate_forecast"]["operational_withheld"])
                     self.assertNotIn("features", result["candidate_forecast"])
                     self.assertNotIn("baseline_mean5", result["candidate_forecast"])
+                    self.assertFalse(result["v3_forecast"]["available"])
+                    self.assertIsNone(result["v3_forecast"]["mean"])
+                    self.assertTrue(result["v3_forecast"]["operational_withheld"])
 
     def test_current_roster_is_not_applied_to_a_past_kickoff(self):
         self.player_fixture()
@@ -315,6 +325,12 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(calls, ["source", "derived"])
         self.assertTrue(result["meta"]["stale"])
         self.assertEqual(result["data"]["opportunities"]["meta"]["error"], "Bad source")
+
+    def test_v3_report_route_returns_valid_payload(self):
+        result = self.app.get("/api/model/v3/report", {})
+        self.assertIn("available", result)
+        if result["available"]:
+            self.assertIn("markets", result["report"])
 
     def test_invalid_route_identifiers_do_not_reach_network(self):
         with patch.object(self.app.cache, "fetch_json") as fetch:
