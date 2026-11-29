@@ -373,7 +373,7 @@ def _build_dashboard(wb, sports):
     ws["A4"].alignment = ALIGN_CENTER
     ws["A4"].border = CELL_BORDER
 
-    ws["B4"].value = 25
+    ws["B4"].value = 20
     ws["B4"].font = Font(name="Calibri", size=12, bold=True, color="0B3D91")
     ws["B4"].fill = FILL_INPUT
     ws["B4"].alignment = ALIGN_CENTER
@@ -589,8 +589,93 @@ def _build_dashboard(wb, sports):
             cell.number_format = fmt
     _apply_pos_neg_cf(ws, f"I{par_first_row}:K{par_total_row}")
 
-    # Usage notes
+    # Head-to-head comparison: Your NFL Card vs AI NFL Baseline
     note_row = par_total_row + 2
+    if "NFL" in sports:
+        comp_title_row = par_total_row + 2
+        comp_hdr_row = comp_title_row + 1
+        r_you = comp_hdr_row + 1
+        r_ai = comp_hdr_row + 2
+        r_diff = comp_hdr_row + 3
+        ws.row_dimensions[par_total_row + 1].height = 12
+        _style_banner(
+            ws,
+            f"A{comp_title_row}:J{comp_title_row}",
+            "  HEAD-TO-HEAD — YOUR NFL CARD VS AI BASELINE (EXCLUDED FROM BANKROLL TOTALS)",
+            FILL_BANNER,
+            font=FONT_SUBBANNER,
+            height=22,
+        )
+        comp_cols = [
+            "Card",
+            "Str Risk (u)",
+            "Str Net (u)",
+            "Str ROI %",
+            "Par Risk (u)",
+            "Par Net (u)",
+            "Par ROI %",
+            "Total Net (u)",
+            "Total ROI %",
+            "Total P/L ($)",
+        ]
+        ws.row_dimensions[comp_hdr_row].height = 22
+        for idx, title in enumerate(comp_cols, 1):
+            c = ws.cell(row=comp_hdr_row, column=idx, value=title)
+            c.font = FONT_HEADER
+            c.fill = FILL_STRAIGHT_HDR
+            c.alignment = ALIGN_CENTER
+            c.border = CELL_BORDER
+
+        for idx, (label, ref) in enumerate([("Your NFL Card", "NFL"), ("AI NFL Baseline", "NFL_AI_Baseline")]):
+            r = r_you + idx
+            ws.row_dimensions[r].height = 21
+            vals = [
+                (label, None, ALIGN_LEFT),
+                (f'=SUMIFS({ref}!G{STRAIGHT_START}:G{STRAIGHT_END},{ref}!J{STRAIGHT_START}:J{STRAIGHT_END},"Win")+SUMIFS({ref}!G{STRAIGHT_START}:G{STRAIGHT_END},{ref}!J{STRAIGHT_START}:J{STRAIGHT_END},"Loss")', FMT_UNITS, ALIGN_RIGHT),
+                (f"=SUM({ref}!K{STRAIGHT_START}:K{STRAIGHT_END})", FMT_UNITS, ALIGN_RIGHT),
+                (f"=IF(B{r}>0,C{r}/B{r},0)", FMT_PCT, ALIGN_RIGHT),
+                (f'=SUMIFS({ref}!G{PARLAY_START}:G{PARLAY_END},{ref}!H{PARLAY_START}:H{PARLAY_END},"Win")+SUMIFS({ref}!G{PARLAY_START}:G{PARLAY_END},{ref}!H{PARLAY_START}:H{PARLAY_END},"Loss")', FMT_UNITS, ALIGN_RIGHT),
+                (f"=SUM({ref}!I{PARLAY_START}:I{PARLAY_END})", FMT_UNITS, ALIGN_RIGHT),
+                (f"=IF(E{r}>0,F{r}/E{r},0)", FMT_PCT, ALIGN_RIGHT),
+                (f"=C{r}+F{r}", FMT_UNITS, ALIGN_RIGHT),
+                (f"=IF((B{r}+E{r})>0,H{r}/(B{r}+E{r}),0)", FMT_PCT, ALIGN_RIGHT),
+                (f"=H{r}*$B$4", FMT_CURRENCY, ALIGN_RIGHT),
+            ]
+            for c_idx, (val, fmt, align) in enumerate(vals, 1):
+                cell = ws.cell(row=r, column=c_idx, value=val)
+                cell.font = FONT_FORMULA if c_idx == 1 else FONT_BODY
+                cell.fill = FILL_ZEBRA if idx == 1 else FILL_WHITE
+                cell.alignment = align
+                cell.border = CELL_BORDER
+                if fmt:
+                    cell.number_format = fmt
+
+        ws.row_dimensions[r_diff].height = 22
+        diff_vals = [
+            ("Your Adjustments (You - AI)", None, ALIGN_LEFT),
+            (f"=B{r_you}-B{r_ai}", FMT_UNITS, ALIGN_RIGHT),
+            (f"=C{r_you}-C{r_ai}", FMT_UNITS, ALIGN_RIGHT),
+            (f"=D{r_you}-D{r_ai}", FMT_PCT, ALIGN_RIGHT),
+            (f"=E{r_you}-E{r_ai}", FMT_UNITS, ALIGN_RIGHT),
+            (f"=F{r_you}-F{r_ai}", FMT_UNITS, ALIGN_RIGHT),
+            (f"=G{r_you}-G{r_ai}", FMT_PCT, ALIGN_RIGHT),
+            (f"=H{r_you}-H{r_ai}", FMT_UNITS, ALIGN_RIGHT),
+            (f"=I{r_you}-I{r_ai}", FMT_PCT, ALIGN_RIGHT),
+            (f"=J{r_you}-J{r_ai}", FMT_CURRENCY, ALIGN_RIGHT),
+        ]
+        for c_idx, (val, fmt, align) in enumerate(diff_vals, 1):
+            cell = ws.cell(row=r_diff, column=c_idx, value=val)
+            cell.font = FONT_TOTAL
+            cell.fill = FILL_TOTAL
+            cell.alignment = align
+            cell.border = TOTAL_BORDER
+            if fmt:
+                cell.number_format = fmt
+        _apply_pos_neg_cf(ws, f"C{r_you}:D{r_diff}")
+        _apply_pos_neg_cf(ws, f"F{r_you}:J{r_diff}")
+        note_row = r_diff + 2
+
+    # Usage notes
     notes = [
         "How to use:",
         "1. Log Straight Bets in rows 8-107 on each sport tab (Odds as American e.g. -110 or +150; Units as decimal e.g. 1.0 or 0.5).",
@@ -610,6 +695,8 @@ def build_workbook(out_path=DEFAULT_OUT, sports=DEFAULT_SPORTS, entries_path=DEF
     _build_dashboard(wb, list(sports))
     for sport in sports:
         _build_sport_sheet(wb, sport, entries_by_sport.get(sport))
+    if "NFL" in sports:
+        _build_sport_sheet(wb, "NFL_AI_Baseline", entries_by_sport.get("NFL_AI_Baseline"))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
