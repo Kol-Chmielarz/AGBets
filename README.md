@@ -92,9 +92,11 @@ Main files: `server.py` (local HTTP API), `nba/providers.py` (public stats/news)
 
 ## Changes from the original
 
-This workspace (`AGBets`) is an NBA-only copy of CourtSide with the following fixes and improvements:
+This workspace (`AGBets`) contains both **CourtSide (NBA, port `8775`)** and **Fieldbook (NFL, port `8776`)** copied from `/Users/kolchmielarz/Documents/ChatGPT/Bets` with the following fixes and improvements (trading files excluded):
 
-- **Port & isolation:** Default port moved from `8765` to `8775` (`server.py`, `.env.example`, `Start CourtSide.command`) so it can run alongside the original. NFL and unrelated files were excluded.
+### NBA (CourtSide · port `8775`)
+
+- **Port & isolation:** Default port moved from `8765` to `8775` (`server.py`, `.env.example`, `Start CourtSide.command`) so it can run alongside the original.
 - **Golden behavior-pinning tests & unblocked code edits:** `scripts/capture_golden.py` and `tests/test_golden.py` pin numerical outputs in `tests/fixtures/golden.json` instead of disabling `contextualModel` and `gameProjection` on source-file SHA-256 mismatches (`nba/experimental.py`, `nba/game_research.py`).
 - **Storage dedupe & compaction:** `nba/storage.py` skips duplicate consecutive snapshots for the same cache key and provides `python -m nba.storage --compact data/courtside.sqlite3` (compacting `data/courtside.sqlite3` from 235,794,432 bytes / 393 rows down to 229,064,704 bytes / 353 rows).
 - **Logging, linting, CI, and scheduling:** `server.py` logs full tracebacks to `data/logs/server.log` via a rotating file handler. Added `pyproject.toml` (`ruff` check), `.github/workflows/tests.yml`, `nba/util.py`, collapsible UI warnings, and `scripts/install_launchd.sh` / `scripts/uninstall_launchd.sh` for an optional daily 8:00 a.m. review job (not installed automatically).
@@ -102,3 +104,12 @@ This workspace (`AGBets`) is an NBA-only copy of CourtSide with the following fi
 - **UI pick tracking & Closing Line Value (CLV):** Added `POST /api/bets`, `POST /api/bets/close`, `nba/bets.py::record_close`, and `closing_line_value()` so picks can be recorded directly from the projection panel with closing line/odds tracking and CLV summary metrics.
 - **10-book consensus scanner:** `nba/consensus.py` compares `hardrockbet_fl` against the median no-vig fair probability of peer sportsbooks (excluding prediction exchanges and stale feeds), expanding `DEFAULT_BOOKS` to 10 books (still 1 region cost in The Odds API). Note: live Odds API verification was skipped because no `ODDS_API_KEY` is configured.
 - **Model v3 research experiment:** `nba/model_v3.py` and [docs/NBA-MODEL-V3.md](docs/NBA-MODEL-V3.md) evaluate EWMA minutes (half-life 5) plus multi-season decayed priors (`s-1` weight 1.0, `s-2` weight 0.5) on `data/history/nba_players_broad.json`. Selection picked `v3_m150_p100_nb10`, improving Brier over the original baseline from `0.115158` to `0.114409` on Evaluation (`95% CI [+0.000286, +0.001188]`) and from `0.121037` to `0.119401` on season 2027 Audit (`95% CI [+0.000953, +0.002271]`).
+
+### NFL (Fieldbook · port `8776`)
+
+See [NFL-README.md](NFL-README.md) for the NFL research desk. Key additions in `AGBets`:
+- **Port & isolation:** Default port moved from `8766` to `8776` (`run_nfl.py`, `.env.nfl.example`, `NFL-README.md`).
+- **Odds API header auth & 10-book consensus scanner:** Moved API key from query param to `x-api-key` header in `nfl/providers.py`, expanded `DEFAULT_BOOKS` to 10 books, and added `nfl/consensus.py` (fixture-tested; live Odds API calls skipped without a key).
+- **Free Kalshi `KXNFLGAME` adapter:** `nfl/prediction.py` and `GET /api/prediction` fetch live NFL game-winner contract asks alongside sportsbook views.
+- **Stadium roof & weather flags, Over/Under + no-vig, logging & compaction:** `nfl/environment.py` (`classify_roof`, `weather_flags`), `nfl/analytics.py` (`side` + `opposite_odds`), `data/logs/nfl-server.log` rotating error logs, `python -m nfl.storage --compact`, and optional `scripts/install_nfl_launchd.sh` (not installed automatically).
+- **NFL Model v3:** `nfl/model_v3.py` and [docs/nfl-model-v3-results.md](docs/nfl-model-v3-results.md) add pregame Vegas spread/total/implied team total, stadium roof, divisional game, and prior-game QB continuity plus calibrated empirical Over/Under/Push probabilities (`v3_forecast` and `/api/model/v3/report`).

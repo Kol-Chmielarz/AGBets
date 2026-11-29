@@ -50,9 +50,9 @@ The researched candidate is [The Odds API](https://the-odds-api.com/), whose off
 2. Put your own API key after `THE_ODDS_API_KEY=`. Keep the key in this local file, not in chat or browser code.
 3. Restart the NFL server and click **Load sportsbook lines**.
 
-Default keys are `hardrockbet_fl,draftkings,bovada`. Override with `ODDS_BOOKMAKERS` if needed. Generic `hardrockbet` is a different feed and must not be silently substituted for Florida. Automatic prop requests require selecting the provider's matching game; ESPN and odds-provider event IDs are distinct.
+Default keys are `hardrockbet_fl,draftkings,fanduel,betmgm,williamhill_us,pinnacle,bovada,kalshi,polymarket_us,polymarket` (`nfl/providers.py`). Override with `ODDS_BOOKMAKERS` if needed. Requests send the API key via the `x-api-key` header (not URL query parameters), and `nfl/consensus.py` compares `hardrockbet_fl` against the median no-vig fair probability of peer sportsbooks (fixture-tested; live Odds API calls skipped when no key is configured). Generic `hardrockbet` is a different feed and must not be silently substituted for Florida. Automatic prop requests require selecting the provider's matching game; ESPN and odds-provider event IDs are distinct.
 
-Kalshi and Polymarket data routes were researched but no direct exchange adapter is implemented. Exchange contracts have different fees, order books, and settlement rules; their prices are not automatically equivalent to sportsbook props.
+Free **Kalshi `KXNFLGAME`** game-winner contracts are integrated via `nfl/prediction.py` and `GET /api/prediction` (with YES/NO ask prices and volume in the Market Snapshot panel). Exchange contracts have different fees, order books, and settlement rules; their prices are not automatically equivalent to sportsbook props.
 
 ## Forecast experiments and historical testing
 
@@ -73,6 +73,8 @@ python3 run_nfl_backtest_v2.py
 Reconciliation recovered **2,125 missing player-game records**, including **1,775 WR/TE appearances**, through exact ID/event/date/opponent matches to archived ESPN results. Original outcomes are never overwritten and missing rows are never assumed to be zero. See `docs/nfl-reconciliation.md` for unresolved cases and receipts.
 
 The V2 forecast remains a research preview, conditional on playing and continuing in a comparable role. It withholds a preview for a strict known-Out status. It does not estimate DNP probability or replace a near-kickoff inactive check. Added injury and advanced feature blocks are tested separately; collecting a variable does not automatically justify putting it into the selected model.
+
+**Model v3 (`nfl/model_v3.py`, [docs/nfl-model-v3-results.md](docs/nfl-model-v3-results.md)):** Adds strictly pregame Vegas `spread_line`, `total_line`, implied team/opponent totals, stadium roof/indoor status, divisional game flag, and chronological prior-game QB continuity from `schedules.csv`, plus empirical 2025 residual quantiles to produce calibrated Over/Under/Push probabilities and break-even/no-vig edge estimates (`v3_forecast` on `/api/player` and `/api/model/v3/report`). On the 2026 reference (`n=324–1,459` rows), Model v3 improved `rushing_yards` MAE by `+0.81%` (`25.885 → 25.674`, Brier `0.2229 → 0.2210`), edged out V2 on `receiving_yards` (`23.321 → 23.316`), matched V2 on `completions`/`passing_yards` (`0.00%`), and trailed slightly on `receptions` (`-0.15%`). V2 artifacts remain untouched to preserve prospective protocol hashes.
 
 This is a **statistical forecast experiment**, not a validated profitable betting system. Corrected historical statistics are not a complete archive of what was known before each game. There is no claim of positive expected value, realized profit, or calibrated over/under probability without archived, executable lines and prices. Current injuries and lineups must not be inserted retrospectively into backtests.
 
@@ -102,6 +104,12 @@ Current injury/depth-chart views are labeled as current reporting even when sele
 Not yet implemented: confirmed receiver/defender assignments, detailed route/coverage tracking, automated inactives alerts, travel/altitude features, archived odds imports, direct prediction-exchange order books, bet settlement, or a live in-play forecast model.
 
 A Codex automation is scheduled **hourly** to refresh free sources, record real pregame forecasts, grade newly verified results and investigate source failures. It runs locally through Codex and requires the machine/app to be available. Run `python3 -m nfl.review --refresh` to perform the same refresh, collection and grading manually; `python3 -m nfl.review` uses existing cached inputs, and `python3 -m nfl.refresh --dry-run` previews refresh needs. Each future forecast keeps the observation time, kickoff, frozen model, feature hash and input snapshot hashes. Comparisons require matching games, players, markets, observation horizons and source snapshots. New prospective records require a matching live pregame confirmation less than one hour old. Past games cannot be backfilled into the prospective record. The primary evaluation fixes four complete future weeks and uses one matched observation per player/game/market from 6–24 hours before kickoff. Repeated hourly forecasts are correlated observations, not independent evidence of improvement. It does not spend paid odds credits or silently tune the frozen choices against already-observed results.
+
+## Changes in AGBets
+
+- **Port & isolation:** Default NFL port is `8776` (`run_nfl.py`, `.env.nfl.example`) so it runs alongside NBA CourtSide (`8775`) and outside the original repo.
+- **Betting & UI enhancements:** `Over`/`Under` side selector and optional `opposite_odds` input for two-sided no-vig probability and market hold (`nfl/analytics.py`, `nfl_web/app.js`), stadium roof & weather flags (`nfl/environment.py::classify_roof`, `weather_flags`), 10-book market-consensus scanner (`nfl/consensus.py`), and free Kalshi `KXNFLGAME` integration (`nfl/prediction.py`).
+- **Operations & hygiene:** Rotating error logs in `data/logs/nfl-server.log`, snapshot deduplication & `python -m nfl.storage --compact <db>` compaction, and optional hourly prospective review `launchd` scripts (`scripts/install_nfl_launchd.sh` / `scripts/uninstall_nfl_launchd.sh`, not installed automatically).
 
 ## Checks
 
