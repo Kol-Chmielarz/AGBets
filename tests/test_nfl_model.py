@@ -1,5 +1,5 @@
 """Leakage, cohort, freezing, and missingness tests for experimental forecasts."""
-from datetime import date, timedelta
+from datetime import date
 import copy
 import unittest
 

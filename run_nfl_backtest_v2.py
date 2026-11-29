@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import time
 
-from nfl.model_v2 import (ROOT, VERSION, MARKETS, load_dataset, build_examples,
+from nfl.model_v2 import (ROOT, VERSION, load_dataset, build_examples,
                           evaluate_walk_forward, select_and_report, fingerprint)
 
 

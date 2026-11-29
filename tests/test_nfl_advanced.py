@@ -1,7 +1,6 @@
 import unittest
 import csv
 import gzip
-import json
 from pathlib import Path
 import tempfile
 from unittest.mock import patch

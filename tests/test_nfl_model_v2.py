@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from nfl.model_v2 import (CORE, MARKETS, RidgeAccumulator, build_features,
+from nfl.model_v2 import (MARKETS, RidgeAccumulator, build_features,
                           evaluate_walk_forward, feature_vector, predict,
                           select_and_report, solve_positive_definite, paired_week_bootstrap, live_as_of, load_dataset, forecast_for_game)
 

@@ -10,9 +10,12 @@ import os
 import re
 from urllib.parse import urlencode, urlsplit
 
+from nfl.consensus import scan_events
+
 SITE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
 COMMON = "https://site.web.api.espn.com/apis/common/v3/sports/football/nfl"
 ODDS = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
+DEFAULT_BOOKS = "hardrockbet_fl,draftkings,fanduel,betmgm,williamhill_us,pinnacle,bovada,kalshi,polymarket_us,polymarket"
 
 STAT_NAMES = {
     "completions": "completions", "passingAttempts": "passing_attempts",
@@ -269,11 +272,14 @@ class NFLProvider:
     def __init__(self, cache):
         self.cache = cache
 
-    def _fetch(self, path, ttl=60, params=None, base=SITE, source="ESPN (unofficial)"):
+    def _fetch(self, path, ttl=60, params=None, base=SITE, source="ESPN (unofficial)", headers=None):
         url = base + path
         if params:
             url += "?" + urlencode({k: v for k, v in params.items() if v is not None})
-        envelope = self.cache.fetch_json(url, source=source, ttl=ttl)
+        kwargs = {"source": source, "ttl": ttl}
+        if headers is not None:
+            kwargs["headers"] = headers
+        envelope = self.cache.fetch_json(url, **kwargs)
         raw = envelope.get("data")
         meta = dict(envelope.get("meta") or {})
         if isinstance(raw, dict) and raw.get("timestamp"):
@@ -418,18 +424,19 @@ class NFLProvider:
     def _odds_request(self, event_id, markets):
         key = os.environ.get("THE_ODDS_API_KEY") or os.environ.get("ODDS_API_KEY")
         if not key:
-            return {"data": {"events": [], "configured": False,
+            return {"data": {"events": [], "consensus": [], "configured": False,
                              "notice": "Add THE_ODDS_API_KEY (or ODDS_API_KEY) to enable on-demand sportsbook lines. Manual lines work without a paid feed."},
                     "meta": {"source": "The Odds API", "url": "https://the-odds-api.com/", "stale": False, "fetched_at": None}}
         if event_id is not None and not re.fullmatch(r"[a-fA-F0-9]{32}", str(event_id)):
             raise ValueError("Use The Odds API 32-character event ID, not an ESPN event ID")
         path = f"/events/{event_id}/odds" if event_id else "/odds"
-        bookmakers = os.environ.get("ODDS_BOOKMAKERS", "hardrockbet_fl,hardrockbet,draftkings,bovada")
+        bookmakers = os.environ.get("ODDS_BOOKMAKERS", DEFAULT_BOOKS)
         if not re.fullmatch(r"[a-z0-9_]+(?:,[a-z0-9_]+)*", bookmakers):
             raise ValueError("ODDS_BOOKMAKERS must be comma-separated provider bookmaker keys")
-        params = {"apiKey": key, "bookmakers": bookmakers, "markets": markets, "oddsFormat": "american", "dateFormat": "iso"}
-        raw, meta = self._fetch(path, ttl=60, params=params, base=ODDS, source="The Odds API")
+        params = {"bookmakers": bookmakers, "markets": markets, "oddsFormat": "american", "dateFormat": "iso"}
+        raw, meta = self._fetch(path, ttl=60, params=params, base=ODDS, source="The Odds API", headers={"x-api-key": key})
         events = raw if isinstance(raw, list) else [raw] if isinstance(raw, dict) and raw.get("id") else []
-        return {"data": {"events": events, "configured": True,
+        consensus = scan_events(events)
+        return {"data": {"events": events, "consensus": consensus, "configured": True,
                          "bookmakers": bookmakers.split(","),
                          "notice": "Book, market and state coverage varies; compare bookmaker last_update with your ticket. Calls consume provider credits. Exchange contract prices and settlement rules require separate interpretation."}, "meta": meta}

@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import csv
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import mimetypes
 import os
 from pathlib import Path
@@ -19,16 +21,34 @@ import webbrowser
 
 from nfl.analytics import MARKETS, analyze_player, analyze_spread
 from nfl.context import parse_date, team_context
-from nfl.providers import NFLProvider
+from nfl.providers import DEFAULT_BOOKS, NFLProvider
 from nfl.storage import Cache, utcnow
 from nfl.advanced import AdvancedStore
 from nfl.environment import game_weather
 from nfl.matchups import defense_positions
 from nfl.opportunities import OpportunityStore
 from nfl.official_context import official_matchup
+from nfl.prediction import PredictionService
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "nfl_web"
+LOG_PATH = ROOT / "data" / "logs" / "nfl-server.log"
+
+
+def configure_logging(log_path=LOG_PATH):
+    logger = logging.getLogger("fieldbook.nfl")
+    if not logger.handlers:
+        log_path = Path(log_path)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(log_path, maxBytes=5 * 1024 * 1024, backupCount=3)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    return logger
+
+
+logger = configure_logging()
 
 
 def load_environment():
@@ -39,7 +59,7 @@ def load_environment():
                 key, value = line.split("=", 1)
                 if key.strip() in {"THE_ODDS_API_KEY", "ODDS_API_KEY", "ODDS_BOOKMAKERS", "NFL_PORT"}:
                     os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-    os.environ.setdefault("ODDS_BOOKMAKERS", "hardrockbet_fl,draftkings,bovada")
+    os.environ.setdefault("ODDS_BOOKMAKERS", DEFAULT_BOOKS)
 
 
 class Application:
@@ -58,7 +78,7 @@ class Application:
     def status(self):
         return {"now": utcnow(), "markets": MARKETS,
                 "odds_configured": bool(os.getenv("THE_ODDS_API_KEY") or os.getenv("ODDS_API_KEY")),
-                "books": os.getenv("ODDS_BOOKMAKERS", "hardrockbet_fl,draftkings,bovada").split(","),
+                "books": os.getenv("ODDS_BOOKMAKERS", DEFAULT_BOOKS).split(","),
                 "cache": self.cache.status(), "history": self.history.status() if self.history else None,
                 "profile": {"primary_book": "Hard Rock Florida", "focus": "Pregame", "monthly_data_budget": 50}}
 
@@ -141,7 +161,9 @@ class Application:
                 rows = [r for r in rows if (parse_date(r.get("date")) or cutoff) < cutoff]
             if arg("regular", "1") == "1":
                 rows = [r for r in rows if r.get("season_type") in (None, 2)]
-            result = analyze_player(rows, arg("market", "completions"), arg("line", "20.5"), odds=arg("odds"), window=int(arg("window", "10")))
+            result = analyze_player(rows, arg("market", "completions"), arg("line", "20.5"), odds=arg("odds"),
+                                    window=int(arg("window", "10")), side=arg("side", "over"),
+                                    opposite_odds=arg("opposite_odds"))
             current_availability = self.provider.player_availability(arg("id")) if hasattr(self.provider, "player_availability") else None
             current_roster = None
             if ((cutoff and cutoff > datetime.now(timezone.utc)) or (arg("game") and not event_cutoff)) and (arg("game") or arg("team_id")):
@@ -204,6 +226,9 @@ class Application:
             return {"context": context, "analysis": analyze_spread(rows, arg("line", "-3.5"))}
         if path == "/api/odds":
             return self.provider.odds_props(arg("event"), arg("market")) if arg("market") else self.provider.odds(arg("event"))
+        if path == "/api/prediction":
+            event = self.provider.game(arg("id"))["data"]["event"]
+            return PredictionService(self.cache).for_game(event)
         if path == "/api/notes":
             return {"notes": self.cache.notes()}
         if path == "/api/history/status":
@@ -286,6 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             self.json({"error": "Not found"}, 404)
         except Exception as exc:
+            logger.exception("Unhandled GET error on %s", url.path)
             print(f"Request failed: {type(exc).__name__}", flush=True)
             self.json({"error": "Request could not be completed; retry or inspect source status."}, 500)
 
@@ -305,6 +331,7 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             self.json({"error": "Not found"}, 404)
         except Exception as exc:
+            logger.exception("Unhandled POST error on %s", urlsplit(self.path).path)
             print(f"Request failed: {type(exc).__name__}", flush=True)
             self.json({"error": "Source sync failed. Previously saved data remains available."}, 500)
 

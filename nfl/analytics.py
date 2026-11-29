@@ -175,29 +175,44 @@ def no_vig_probabilities(over_odds: Any, under_odds: Any) -> dict:
     }
 
 
-def _odds_details(odds: Any) -> dict | None:
+def _odds_details(odds: Any, side: str = "over", opposite_odds: Any = None) -> dict | None:
     if odds is None or odds == "":
         return None
     if isinstance(odds, dict):
         result = {}
-        for side in ("over", "under"):
-            if odds.get(side) not in (None, ""):
-                result[side] = {
-                    "american": _required_number(odds[side], "American odds"),
-                    "decimal": american_to_decimal(odds[side]),
-                    "break_even": implied_probability(odds[side]),
+        for s in ("over", "under"):
+            if odds.get(s) not in (None, ""):
+                result[s] = {
+                    "american": _required_number(odds[s], "American odds"),
+                    "decimal": american_to_decimal(odds[s]),
+                    "break_even": implied_probability(odds[s]),
                 }
         if "over" in result and "under" in result:
             result["no_vig"] = no_vig_probabilities(odds["over"], odds["under"])
         return result or None
-    return {
+    details: dict[str, Any] = {
+        "side": side,
         "american": _required_number(odds, "American odds"),
         "decimal": american_to_decimal(odds),
         "break_even": implied_probability(odds),
     }
+    if opposite_odds not in (None, ""):
+        opp_dec = american_to_decimal(opposite_odds)
+        opp_imp = implied_probability(opposite_odds)
+        over_o, under_o = (odds, opposite_odds) if side == "over" else (opposite_odds, odds)
+        nv = no_vig_probabilities(over_o, under_o)
+        nv["selected"] = nv[side]
+        details["opposite"] = {
+            "american": _required_number(opposite_odds, "Opposite American odds"),
+            "decimal": opp_dec,
+            "break_even": opp_imp,
+        }
+        details["no_vig"] = nv
+    return details
 
 
-def analyze_player(rows: list[dict], market: str, line: Any, odds: Any = None, window: int = 10) -> dict:
+def analyze_player(rows: list[dict], market: str, line: Any, odds: Any = None, window: int = 10,
+                   side: str = "over", opposite_odds: Any = None) -> dict:
     """Compare completed player-game stats against a user-entered prop line.
 
     ``season`` summarizes all supplied valid games. Callers should supply one
@@ -209,6 +224,9 @@ def analyze_player(rows: list[dict], market: str, line: Any, odds: Any = None, w
     market = _ALIASES.get(market, market)
     if market not in MARKETS:
         raise ValueError(f"Unsupported NFL market: {market}")
+    side = str(side or "over").lower()
+    if side not in {"over", "under"}:
+        raise ValueError("Side must be over or under")
     line = _required_number(line, "Line")
     if isinstance(window, bool) or not isinstance(window, int) or not 1 <= window <= 100:
         raise ValueError("Window must be an integer from 1 to 100")
@@ -285,7 +303,7 @@ def analyze_player(rows: list[dict], market: str, line: Any, odds: Any = None, w
         "recent_games": dated_games[:max(window, 10)],
         "all_games": games,
         "streak": streak,
-        "odds": _odds_details(odds),
+        "odds": _odds_details(odds, side=side, opposite_odds=opposite_odds),
         "exclusions": exclusions,
         "warnings": warnings,
         "model_probability": None,

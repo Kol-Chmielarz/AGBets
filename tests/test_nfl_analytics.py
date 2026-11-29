@@ -108,6 +108,18 @@ class PlayerAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyze_player([], "minutes", 20)
 
+    def test_under_side_and_opposite_odds_no_vig(self):
+        rows = [game(1, 18), game(2, 22)]
+        res = analyze_player(rows, "completions", 20.5, odds=-120, side="under", opposite_odds=100)
+        self.assertEqual(res["odds"]["side"], "under")
+        self.assertAlmostEqual(res["odds"]["break_even"], 120 / 220)
+        nv = res["odds"]["no_vig"]
+        imp_u, imp_o = 120 / 220, 0.5
+        self.assertAlmostEqual(nv["selected"], imp_u / (imp_u + imp_o))
+        self.assertAlmostEqual(nv["over"] + nv["under"], 1.0)
+        with self.assertRaises(ValueError):
+            analyze_player(rows, "completions", 20.5, side="both")
+
 
 class OddsTests(unittest.TestCase):
     def test_american_odds_break_even_and_margin(self):

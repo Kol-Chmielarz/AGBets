@@ -11,7 +11,7 @@ class Cache:
         self.calls = []
 
     def fetch_json(self, url, source, ttl=60, headers=None):
-        self.calls.append((url, source, ttl))
+        self.calls.append((url, source, ttl, headers))
         return {"data": self.data, "meta": {"source": source, "fetched_at": "2026-11-27T20:00:00Z", "stale": False}}
 
 
@@ -74,6 +74,9 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(result["data"]["configured"])
         self.assertIn("bookmakers=hardrockbet_fl%2Cdraftkings%2Cbovada", cache.calls[0][0])
         self.assertNotIn("regions=", cache.calls[0][0])
+        self.assertNotIn("apiKey=", cache.calls[0][0])
+        self.assertNotIn("test", cache.calls[0][0])
+        self.assertEqual(cache.calls[0][3], {"x-api-key": "test"})
         self.assertIn("markets=player_pass_completions", cache.calls[0][0])
 
     def test_bad_ids_never_make_requests(self):

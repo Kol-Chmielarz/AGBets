@@ -1,6 +1,7 @@
 """Small persistent source cache and line notebook using only the standard library."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -44,6 +45,7 @@ class Cache:
                     body TEXT, digest TEXT
                 );
                 CREATE INDEX IF NOT EXISTS snapshots_source_time ON snapshots(source,fetched_at);
+                CREATE INDEX IF NOT EXISTS snapshots_url_id ON snapshots(url,id);
                 CREATE TABLE IF NOT EXISTS notes (
                     id INTEGER PRIMARY KEY, saved_at TEXT, body TEXT
                 );
@@ -151,3 +153,49 @@ class Cache:
     def delete_note(self, ident):
         with self.db() as db:
             db.execute("DELETE FROM notes WHERE id=?", (int(ident),))
+
+
+def compact_snapshots(db_path):
+    """Delete consecutive duplicate snapshot rows per URL and VACUUM."""
+    path = Path(db_path)
+    before_bytes = path.stat().st_size if path.exists() else 0
+    db = sqlite3.connect(path, timeout=60)
+    try:
+        with db:
+            before_rows = db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+            cur = db.execute("""
+                DELETE FROM snapshots
+                WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id, digest, LAG(digest) OVER (PARTITION BY url ORDER BY id) AS prev_digest
+                        FROM snapshots
+                    )
+                    WHERE digest = prev_digest
+                )
+            """)
+            deleted = cur.rowcount
+            after_rows = db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+        db.isolation_level = None
+        db.execute("VACUUM")
+    finally:
+        db.close()
+    after_bytes = path.stat().st_size if path.exists() else 0
+    return {
+        "deleted": deleted,
+        "beforeRows": before_rows,
+        "afterRows": after_rows,
+        "beforeBytes": before_bytes,
+        "afterBytes": after_bytes,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="NFL SQLite storage utilities")
+    parser.add_argument("--compact", metavar="DB", help="Remove consecutive duplicate snapshots and VACUUM")
+    args = parser.parse_args()
+    if args.compact:
+        print(json.dumps(compact_snapshots(args.compact), indent=2))
+
+
+if __name__ == "__main__":
+    main()
