@@ -7,6 +7,8 @@ Each sport tab separates Straight Bets (primary, rows 8-107) and Parlays/SGPs
 from __future__ import annotations
 
 import argparse
+from datetime import date
+import json
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -17,6 +19,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "Bet_Tracker.xlsx"
+DEFAULT_ENTRIES = ROOT / "data" / "bet_tracker_entries.json"
 DEFAULT_SPORTS = ("NBA", "NFL", "Other_Sport")
 
 STRAIGHT_START = 8
@@ -120,7 +123,58 @@ def _add_dropdown(ws, formula_list, cell_range, title):
     dv.add(cell_range)
 
 
-def _build_sport_sheet(wb, sport_name):
+def _parse_date(val):
+    if isinstance(val, str) and len(val) == 10:
+        try:
+            return date.fromisoformat(val)
+        except ValueError:
+            return val
+    return val
+
+
+def _populate_entries(ws, entries):
+    if not entries:
+        return
+    straight_rows = entries.get("straight") or []
+    for idx, row in enumerate(straight_rows[: STRAIGHT_END - STRAIGHT_START + 1]):
+        r = STRAIGHT_START + idx
+        mapping = {
+            "A": _parse_date(row.get("date")),
+            "B": row.get("game"),
+            "C": row.get("bet_type"),
+            "D": row.get("pick"),
+            "E": row.get("book"),
+            "F": row.get("odds"),
+            "G": row.get("units"),
+            "H": row.get("model_prob"),
+            "I": row.get("close_odds"),
+            "J": row.get("result", "Pending"),
+            "N": row.get("notes"),
+        }
+        for col, val in mapping.items():
+            if val is not None and val != "":
+                ws[f"{col}{r}"].value = val
+
+    parlay_rows = entries.get("parlays") or []
+    for idx, row in enumerate(parlay_rows[: PARLAY_END - PARLAY_START + 1]):
+        r = PARLAY_START + idx
+        mapping = {
+            "A": _parse_date(row.get("date")),
+            "B": row.get("game"),
+            "C": row.get("legs"),
+            "D": row.get("summary"),
+            "E": row.get("book"),
+            "F": row.get("odds"),
+            "G": row.get("units"),
+            "H": row.get("result", "Pending"),
+            "K": row.get("notes"),
+        }
+        for col, val in mapping.items():
+            if val is not None and val != "":
+                ws[f"{col}{r}"].value = val
+
+
+def _build_sport_sheet(wb, sport_name, entries=None):
     ws = wb.create_sheet(title=sport_name)
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = f"A{STRAIGHT_START}"
@@ -300,6 +354,7 @@ def _build_sport_sheet(wb, sport_name):
     _add_dropdown(ws, "Hard Rock FL,Kalshi,DraftKings,FanDuel,Bovada,Other", f"E{PARLAY_START}:E{PARLAY_END}", "Sportsbook")
     _add_dropdown(ws, "Pending,Win,Loss,Push,Void", f"H{PARLAY_START}:H{PARLAY_END}", "Result")
     _apply_pos_neg_cf(ws, f"I{PARLAY_START}:I{PARLAY_END}")
+    _populate_entries(ws, entries)
 
 
 def _build_dashboard(wb, sports):
@@ -547,11 +602,14 @@ def _build_dashboard(wb, sports):
         c.font = FONT_FORMULA if i == 0 else FONT_MUTED
 
 
-def build_workbook(out_path=DEFAULT_OUT, sports=DEFAULT_SPORTS):
+def build_workbook(out_path=DEFAULT_OUT, sports=DEFAULT_SPORTS, entries_path=DEFAULT_ENTRIES):
+    entries_by_sport = {}
+    if entries_path and Path(entries_path).exists():
+        entries_by_sport = json.loads(Path(entries_path).read_text())
     wb = Workbook()
     _build_dashboard(wb, list(sports))
     for sport in sports:
-        _build_sport_sheet(wb, sport)
+        _build_sport_sheet(wb, sport, entries_by_sport.get(sport))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
@@ -562,8 +620,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="Output .xlsx file path")
     parser.add_argument("--sports", nargs="+", default=list(DEFAULT_SPORTS), help="Sport tab names")
+    parser.add_argument("--entries", default=str(DEFAULT_ENTRIES), help="Optional JSON file of initial bets")
     args = parser.parse_args()
-    out = build_workbook(args.out, args.sports)
+    out = build_workbook(args.out, args.sports, args.entries)
     print(f"Created {out}")
 
 
