@@ -10,11 +10,11 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 
 | Bucket | Record | Win % | Risked (Settled) | Net Units | ROI | Pending |
 | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
-| **Straight Bets (Primary)** | **3–5** | 37.5% | `7.75u` | **-2.01u** | -25.9% | `0` |
+| **Straight Bets (Primary)** | **3–4** | 42.9% | `7.00u` | **-1.26u** | -18.0% | `0` |
 | **Parlays / SGPs (Fun)** | **1–2** | 33.3% | `2.25u` | **+1.25u** | **+55.6%** | `0` |
-| **Combined Settled** | **4–7** | 36.4% | `10.00u` | **-0.76u** | -7.6% | `0` |
+| **Combined Settled** | **4–6** | 40.0% | `9.25u` | **-0.01u** | -0.1% | `0` |
 
-*Week 12 NFL Head-to-Head: **Your Card `-1.17u`** (`1–4` straight `-2.92u`, `1–1` parlays `+1.75u`, plus `0.75u` No-Sweat bonus bet earned) vs **AI Baseline `-1.39u`** (`5–6` straight `-1.14u`, `0–1` parlay `-0.25u`).*
+*Week 12 NFL Head-to-Head: **Your Card `-0.42u`** (`1–3` straight `-2.17u`, `1–1` parlays `+1.75u`, `-7.2%` ROI) vs **AI Baseline `-1.14u`** (`5–5` straight `-0.89u`, `0–1` parlay `-0.25u`, `-12.3%` ROI).*
 
 ### Completed Bets (`2026-11-29` · NFL Week 12)
 
@@ -24,7 +24,6 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 | Straight | `NO @ CIN` | Chase Brown Over 42.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `12` car, `27` yds |
 | Straight | `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `13` car, `55` yds (missed by `1.5`) |
 | Straight | `BAL @ HOU` | Texans -6.5 vs Ravens | `-110` | `1.00u` | **Loss** | `-1.00u` | `HOU 26–23` (`+3`) |
-| Straight | `NO @ CIN` | Tyler Shough Anytime TD (No-Sweat) | `+425` | `0.75u` | **Loss** | `-0.75u` | `0` TD (`0.75u` bonus bet refunded) |
 | 2-Leg | `NYJ@MIA / TEN@JAX` | Braelon Allen O45.5 Rush + Trevor Lawrence O256.5 Pass | `+250` | `1.00u` | **Win** | `+2.50u` | Allen `54` ✅, Lawrence `258` ✅ |
 | 3-Leg | `ATL@MIN / NYG@IND / SEA@SF` | Bijan Robinson O77.5 Rush + Jonathan Taylor U80.5 Rush + Seahawks ML | `+428` | `0.75u` | **Loss** | `-0.75u` | Bijan `151` ✅, JT `133` ❌, SF `20–17` ❌ |
 
