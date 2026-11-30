@@ -6,13 +6,27 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 
 ## Results So Far (Unit Ledger)
 
-*Last updated: November 29, 2026 (pre-kickoff NFL Week 12 · tracked in units; primary focus on straight bets).*
+*Last updated: November 30, 2026 (NFL Week 12 Sunday graded · tracked in units; primary focus on straight bets).*
 
 | Bucket | Record | Win % | Risked (Settled) | Net Units | ROI | Pending |
 | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
-| **Straight Bets (Primary)** | **2–1** | 66.7% | `3.00u` | **+0.91u** | **+30.3%** | `5` (`4.75u`) |
-| **Parlays / SGPs (Fun)** | **0–1** | 0.0% | `0.50u` | **-0.50u** | -100.0% | `2` (`1.75u`) |
-| **Combined Settled** | **2–2** | 50.0% | `3.50u` | **+0.41u** | **+11.7%** | `7` (`6.50u`) |
+| **Straight Bets (Primary)** | **3–5** | 37.5% | `7.75u` | **-2.01u** | -25.9% | `0` |
+| **Parlays / SGPs (Fun)** | **1–2** | 33.3% | `2.25u` | **+1.25u** | **+55.6%** | `0` |
+| **Combined Settled** | **4–7** | 36.4% | `10.00u` | **-0.76u** | -7.6% | `0` |
+
+*Week 12 NFL Head-to-Head: **Your Card `-1.17u`** (`1–4` straight `-2.92u`, `1–1` parlays `+1.75u`, plus `0.75u` No-Sweat bonus bet earned) vs **AI Baseline `-1.39u`** (`5–6` straight `-1.14u`, `0–1` parlay `-0.25u`).*
+
+### Completed Bets (`2026-11-29` · NFL Week 12)
+
+| Type | Game | Pick | Odds | Units | Result | Net | Notes |
+| :--- | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| Straight | `NO @ CIN` | NO @ CIN Under 48.5 | `-120` | `1.00u` | **Win** | `+0.83u` | `28` total pts (`NO 9–19 CIN`) |
+| Straight | `NO @ CIN` | Chase Brown Over 42.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `12` car, `27` yds |
+| Straight | `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `13` car, `55` yds (missed by `1.5`) |
+| Straight | `BAL @ HOU` | Texans -6.5 vs Ravens | `-110` | `1.00u` | **Loss** | `-1.00u` | `HOU 26–23` (`+3`) |
+| Straight | `NO @ CIN` | Tyler Shough Anytime TD (No-Sweat) | `+425` | `0.75u` | **Loss** | `-0.75u` | `0` TD (`0.75u` bonus bet refunded) |
+| 2-Leg | `NYJ@MIA / TEN@JAX` | Braelon Allen O45.5 Rush + Trevor Lawrence O256.5 Pass | `+250` | `1.00u` | **Win** | `+2.50u` | Allen `54` ✅, Lawrence `258` ✅ |
+| 3-Leg | `ATL@MIN / NYG@IND / SEA@SF` | Bijan Robinson O77.5 Rush + Jonathan Taylor U80.5 Rush + Seahawks ML | `+428` | `0.75u` | **Loss** | `-0.75u` | Bijan `151` ✅, JT `133` ❌, SF `20–17` ❌ |
 
 ### Completed Bets (`2026-11-28` · NBA)
 
@@ -22,20 +36,6 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 | Straight | `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
 | Straight | `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); line moved ~4 pts after Powell/Giddey Out |
 | SGP | `IND @ CHI` | Nembhard 6+ AST / Zubac 10+ REB / Siakam 20+ PTS | `+300` | `0.50u` | **Loss** | `-0.50u` | Nembhard `9` AST ✅, Zubac `16` REB ✅, Siakam `14` PTS ❌ |
-
-### Pending Bets (`2026-11-29` · NFL Week 12)
-
-*(User's placed card — will be graded alongside the AI Baseline card after tonight's games to measure whether manual adjustments improved ROI.)*
-
-| Type | Game | Pick | Odds | Units | Status |
-| :--- | :--- | :--- | ---: | ---: | :---: |
-| Straight | `NO @ CIN` | Chase Brown Over 42.5 Rush Yds | `-115` | `1.00u` | Pending |
-| Straight | `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-115` | `1.00u` | Pending |
-| Straight | `NO @ CIN` | NO @ CIN Under 48.5 | `-120` | `1.00u` | Pending |
-| Straight | `BAL @ HOU` | Texans -6.5 vs Ravens | `-110` | `1.00u` | Pending |
-| Straight | `NO @ CIN` | Tyler Shough Anytime TD (No-Sweat) | `+425` | `0.75u` | Pending |
-| 2-Leg | `NYJ@MIA / TEN@JAX` | Braelon Allen O45.5 Rush + Trevor Lawrence O256.5 Pass | `+250` | `1.00u` | Pending |
-| 3-Leg | `ATL@MIN / NYG@IND / SEA@SF` | Bijan Robinson O77.5 Rush + Jonathan Taylor U80.5 Rush + Seahawks ML | `+428` | `0.75u` | Pending |
 
 ---
 
