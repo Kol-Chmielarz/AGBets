@@ -4,34 +4,38 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 
 ---
 
-## Results So Far (Straight Bets · Unit Ledger)
+## Results So Far (Model / AI Straight Bets · Unit Ledger)
 
-*Last updated: November 30, 2026 (straight bets only · tracked in units).*
+*Last updated: November 30, 2026 (model straight bets only · tracked in units at standard `-110` unless noted).*
 
 | Sport | Record | Win % | Risked | Net Units | ROI | Pending |
 | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
 | **NBA** | **2–1** | 66.7% | `3.00u` | **+0.91u** | **+30.3%** | `0` |
-| **NFL** | **1–3** | 25.0% | `4.00u` | **-2.17u** | -54.2% | `0` |
-| **Total (Straight Bets)** | **3–4** | 42.9% | `7.00u` | **-1.26u** | -18.0% | `0` |
+| **NFL** | **5–5** | 50.0% | `9.00u` | **-0.89u** | -9.8% | `0` |
+| **Total (Model Straight Bets)** | **7–6** | **53.8%** | `12.00u` | **+0.02u** | **+0.2%** | `0` |
 
-*Week 12 NFL Straight-Bet Head-to-Head: **Your Card (`1–3`, `-2.17u`)** vs **AI Baseline (`5–5`, `-0.89u`)**.*
+### Completed Model Straight Bets (`2026-11-29` · NFL Week 12)
 
-### Completed Straight Bets (`2026-11-29` · NFL Week 12)
-
-| Game | Pick | Odds | Units | Result | Net | Notes |
+| Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
-| `NO @ CIN` | NO @ CIN Under 48.5 | `-120` | `1.00u` | **Win** | `+0.83u` | `28` total pts (`NO 9–19 CIN`) |
-| `NO @ CIN` | Chase Brown Over 42.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `12` car, `27` yds |
-| `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `13` car, `55` yds (missed by `1.5`) |
-| `BAL @ HOU` | Texans -6.5 vs Ravens | `-110` | `1.00u` | **Loss** | `-1.00u` | `HOU 26–23` (`+3`) |
+| `NYG @ IND` | Jonathan Taylor Under 70.5 Rush Yds | `-110` | `1.00u` | **Loss** | `-1.00u` | `21` car, `133` yds |
+| `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-110` | `1.00u` | **Loss** | `-1.00u` | `13` car, `55` yds |
+| `ATL @ MIN` | Bijan Robinson Over 77.5 Rush Yds | `-110` | `1.00u` | **Win** | `+0.91u` | `27` car, `151` yds |
+| `TEN @ JAX` | Trevor Lawrence Over 252.5 Pass Yds | `-110` | `1.00u` | **Win** | `+0.91u` | `25/31`, `258` yds |
+| `NYJ @ MIA` | Braelon Allen Over 45.5 Rush Yds | `-110` | `0.75u` | **Win** | `+0.68u` | `13` car, `54` yds |
+| `NO @ CIN` | Chase Brown Over 43.5 Rush Yds | `-110` | `0.75u` | **Loss** | `-0.75u` | `12` car, `27` yds |
+| `BAL @ HOU` | HOU -6.5 vs BAL | `-110` | `1.00u` | **Loss** | `-1.00u` | `HOU 26–23` (`+3`) |
+| `SEA @ SF` | SEA -1.5 @ SF | `-110` | `1.00u` | **Loss** | `-1.00u` | `SF 20–17` (`-3`) |
+| `WSH @ ARI` | WSH -6.5 @ ARI | `-110` | `0.75u` | **Win** | `+0.68u` | `WSH 27–17` (`+10`) |
+| `NO @ CIN` | NO @ CIN Under 48.5 | `-110` | `0.75u` | **Win** | `+0.68u` | `28` total pts (`NO 9–19 CIN`) |
 
-### Completed Straight Bets (`2026-11-28` · NBA)
+### Completed Model Straight Bets (`2026-11-28` · NBA)
 
-| Game | Pick | Odds | Units | Result | Net | Notes |
+| Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
 | `ORL @ WSH` | Tristan da Silva Over 2.5 3PM | `+100` | `1.00u` | **Win** | `+1.00u` | `6/11` 3PT (`ORL 116–91`) |
 | `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
-| `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); line moved ~4 pts after Powell/Giddey Out |
+| `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); ~4-pt move on Powell/Giddey Out |
 
 ---
 
