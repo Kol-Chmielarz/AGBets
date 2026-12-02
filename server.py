@@ -225,6 +225,9 @@ class App:
             if not game:
                 raise ValueError('Game not found for selected date.')
             return self.odds.for_game(game)
+        if path == '/api/free-props':
+            from nba.free_props import fetch_free_props
+            return fetch_free_props(self.store, identifier(q.get('game'), 'game'))
         if path == '/api/prediction':
             from nba.prediction import PredictionService
             game_id = identifier(q.get('game'), 'game')

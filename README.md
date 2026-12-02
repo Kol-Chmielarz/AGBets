@@ -42,23 +42,23 @@ Bet selection combines **(1) statistical models** that estimate probabilities an
 
 ### 1. Statistical Models
 
-- **NBA 3PM Player Props (3 models run side-by-side; requires ≥5 completed regular-season games):**
+- **NBA 3PM Player Props (3 models + context/injury layer; requires ≥5 completed regular-season games):**
   - **Active Baseline (`opportunity_m5_a20`):** `L5 avg minutes × (L20 3PA / L20 min) × ((Season 3PM + 36) / (Season 3PA + 100))`, scored with a **Poisson** count distribution.
   - **NB10 Challenger (`opportunity_nb10`):** Same expected 3PM mean, scored with a **Negative Binomial (`shape=10`)** distribution to reflect real-world shooting variance.
-  - **Model v3 (`v3_m150_p100_nb10`):** Uses **EWMA minutes** (half-life 5 games), blends current-season `3PA/min` and `3P%` with the player's **prior two seasons** (`s-1` weight `1.0`, `s-2` weight `0.5`; priors `M0=150` min, `P0=100` attempts), and scores with **Negative Binomial (`shape=10`)**.
+  - **Model v3 (`v3_m150_p100_nb10` + context/injury):** Uses **EWMA minutes** (half-life 5 games), blends current-season `3PA/min` and `3P%` with the player's **prior two seasons** (`s-1` weight `1.0`, `s-2` weight `0.5`; priors `M0=150` min, `P0=100` attempts), scales by a backtest-verified **opponent 3PA/100 allowed multiplier** (`w=0.25`, verified out-of-sample across selection, evaluation, and 2026–27 audit; opponent 3P% and blowout minutes haircuts failed out-of-sample so blowout risk is flagged rather than skewed), plus an automated teammate-absence minutes bump, scored with **Negative Binomial (`shape=10`)**.
 - **NBA Game Spreads & Totals (experimental L10 baseline):** Combines each team's last-10 scoring for/against (`(Home PF + Away PA)/2` vs `(Away PF + Home PA)/2`) with frozen historical biases (`+2.21` home-court margin bias, `-0.25` total bias). Point estimates only — not calibrated cover probabilities.
 
-### 2. How Bets Are Selected (4-Gate Filter)
+### 2. How Bets Are Selected (Automated Full-Slate Scanner & 4-Gate Filter)
 
-1. **Multi-Model Consensus vs. Vigged Price:** Pull live two-way DraftKings reference lines/odds from ESPN Core (plus Kalshi game-winner asks) and compute implied probability, no-vig fair probability, edge, and EV. For NBA 3PM props, require **all three models** (Active Baseline, NB10, and Model v3) to show positive edge on the same side.
-2. **Official Injury Report & "New vs. Ongoing Absence" Trap Check:** Parse the latest official NBA injury PDF and check when each `Out` player last played. If a rotation player is **newly Out**, the model's minutes baseline for teammates is stale — **auto-pass Unders** on players who will absorb those minutes/usage. Ongoing absences already reflected in L5/L10 logs remain eligible.
-3. **Minutes Stress Test, Matchup & Line Movement:** Re-run each candidate at **`-4 min`** (Overs) or **`+4 min`** (Unders) to check cushion against rotation variance, and cross-check opponent L10 3PM/3PA allowed, back-to-backs/rest, and opening-to-current odds movement.
-4. **Sizing & Price Discipline:** Straight bets only (`0.50u`–`1.00u` by conviction, edge, and stress-test cushion; parlays and extras excluded). Skip heavy-juice props (`-190`+), skip injury-chaos game lines, and enforce max-price cutoffs.
+Run the full slate in one command with `python3 -m nba.scan` (pulls free ESPN Core DraftKings two-way 3PM props + Pickcenter spreads/totals + Kalshi `KXNBAGAME`, with optional `--hardrock` to cross-check Hard Rock FL on shortlisted plays only at `1` Odds API credit/game):
+
+1. **Multi-Model Consensus vs. Vigged Price:** Require **all models** (Active Baseline, NB10, Model v3, and Injury/Opponent-adjusted v3) to clear `min_edge` on the same side against DraftKings implied odds (also reporting no-vig fair probability and open-to-current movement).
+2. **Automated Injury Reallocation & New-Absence Trap Check (`nba/injury_adjust.py`):** Merges the latest official NBA injury PDF (`nba/live_injuries.py`) with ESPN fallback, classifies each `Out` teammate as **new** vs. **ongoing** from the team's last 5–10 box scores, auto-blocks **Unders** when newly vacated starter minutes trigger a usage/minutes spike, and applies a conservative capped minutes bump.
+3. **Minutes Stress Test, Matchup & Line Movement:** Re-runs each candidate at **`-4 min`** (Overs) or **`+4 min`** (Unders) to check rotation cushion, and surfaces blowout spread flags (`|spread| >= 10` for starters), opponent 3PA/100 context, and opening odds movement.
+4. **Sizing & Price Discipline:** Straight bets only (`0.50u`–`1.00u` by edge, stress cushion, and GTD/blowout flags; parlays and extras excluded). Auto-rejects heavy juice (`< -185`), flags injury-chaos game lines, and optionally verifies executable prices on Hard Rock FL (`--hardrock`).
 
 ### 3. Current Gaps (Future Iteration Backlog)
 
-- **No automated injury/usage reallocation:** Teammate absences aren't priced into minutes or attempt-rate projections yet (currently handled manually via Gate 2).
-- **Simple NBA game baseline:** L10 raw scoring doesn't adjust for opponent strength, pace, rest/B2B, or injuries, and lacks calibrated cover probabilities.
+- **Simple NBA game baseline:** L10 raw scoring doesn't adjust for opponent strength, pace, rest/B2B, or injuries, and lacks calibrated cover probabilities (kept untouched at `4–1` so far).
 - **NBA props limited to 3PM:** Points, Rebounds, Assists, and PRA aren't modeled yet.
-- **No automated line-shopping / closing-line tracking:** Reference lines come from ESPN Core DraftKings rather than live multi-book or Hard Rock FL feeds (no `ODDS_API_KEY` configured), and closing lines aren't logged automatically for CLV.
-- **No opponent 3PT defense multiplier inside the 3PM model:** Opponent 3PM/3PA allowed is currently a qualitative check rather than a tested model feature.
+- **Automated Closing Line Value (CLV) logging:** Closing lines before tipoff aren't automatically snapped and stored after scanning.
