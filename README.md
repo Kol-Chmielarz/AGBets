@@ -6,13 +6,25 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 
 ## Results So Far (Model / AI Straight Bets · Unit Ledger)
 
-*Last updated: November 30, 2026 (model straight bets only · tracked in units at standard `-110` unless noted).*
+*Last updated: December 2, 2026 (model straight bets only · tracked in units at recorded/reference odds).*
 
 | Sport | Record | Win % | Risked | Net Units | ROI | Pending |
 | :--- | :---: | ---: | ---: | ---: | ---: | :--- |
-| **NBA** | **2–1** | 66.7% | `3.00u` | **+0.91u** | **+30.3%** | `0` |
+| **NBA** | **7–3** | 70.0% | `9.75u` | **+4.28u** | **+43.9%** | `0` |
 | **NFL** | **5–5** | 50.0% | `9.00u` | **-0.89u** | -9.8% | `0` |
-| **Total (Model Straight Bets)** | **7–6** | **53.8%** | `12.00u` | **+0.02u** | **+0.2%** | `0` |
+| **Total (Model Straight Bets)** | **12–8** | **60.0%** | `18.75u` | **+3.39u** | **+18.1%** | `0` |
+
+### Completed Model Straight Bets (`2026-12-01` · NBA)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `ATL @ MIA` | Klay Thompson Over 3.5 3PM | `+127` | `1.00u` | **Win** | `+1.27u` | `7/16` 3PT, `28m` (`ATL 100–105 MIA`) |
+| `ATL @ MIA` | Kingston Flemings Under 0.5 3PM | `+112` | `1.00u` | **Win** | `+1.12u` | `0/2` 3PT, `21m` (`ATL 100–105 MIA`) |
+| `ATL @ MIA` | Hawks–Heat Under 235.5 | `-106` | `1.00u` | **Win** | `+0.94u` | `205` total pts (`ATL 100–105 MIA`) |
+| `NY @ CHI` | Bulls +8.5 vs Knicks | `-112` | `1.00u` | **Win** | `+0.89u` | `CHI 123–117 NY` (`+6` outright) |
+| `MIN @ POR` | Timberwolves +4.5 @ Blazers | `-112` | `1.00u` | **Win** | `+0.89u` | `MIN 113–104 POR` (`+9` outright) |
+| `MIN @ POR` | Jrue Holiday Over 2.5 3PM | `+139` | `0.75u` | **Loss** | `-0.75u` | `1/6` 3PT, `30m` (`MIN 113–104 POR`) |
+| `TOR @ HOU` | Kevin Durant Under 1.5 3PM | `+120` | `1.00u` | **Loss** | `-1.00u` | `3/6` 3PT, `39m` (`TOR 114–119 HOU`) |
 
 ### Completed Model Straight Bets (`2026-11-29` · NFL Week 12)
 
