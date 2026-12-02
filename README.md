@@ -46,7 +46,7 @@ Bet selection combines **(1) statistical models** that estimate probabilities an
   - **Active Baseline (`opportunity_m5_a20`):** `L5 avg minutes × (L20 3PA / L20 min) × ((Season 3PM + 36) / (Season 3PA + 100))`, scored with a **Poisson** count distribution.
   - **NB10 Challenger (`opportunity_nb10`):** Same expected 3PM mean, scored with a **Negative Binomial (`shape=10`)** distribution to reflect real-world shooting variance.
   - **Model v3 (`v3_m150_p100_nb10` + context/injury):** Uses **EWMA minutes** (half-life 5 games), blends current-season `3PA/min` and `3P%` with the player's **prior two seasons** (`s-1` weight `1.0`, `s-2` weight `0.5`; priors `M0=150` min, `P0=100` attempts), scales by a backtest-verified **opponent 3PA/100 allowed multiplier** (`w=0.25`, verified out-of-sample across selection, evaluation, and 2026–27 audit; opponent 3P% and blowout minutes haircuts failed out-of-sample so blowout risk is flagged rather than skewed), plus an automated teammate-absence minutes bump, scored with **Negative Binomial (`shape=10`)**.
-- **NBA Game Spreads & Totals (experimental L10 baseline):** Combines each team's last-10 scoring for/against (`(Home PF + Away PA)/2` vs `(Away PF + Home PA)/2`) with frozen historical biases (`+2.21` home-court margin bias, `-0.25` total bias). Point estimates only — not calibrated cover probabilities.
+- **NBA Game Spreads & Totals (L10 baseline + Game Model v2, `nba/game_v2.py`):** Runs the untouched L10 baseline (`(Home PF + Away PA)/2` with `+2.21` margin / `-0.25` total bias) side-by-side with **Game Model v2** (time-decayed Adjusted Efficiency × Pace + B2B rest + value-weighted *new* injury adjustments + calibrated Normal CDF cover/O/U/win probabilities). Backtested across 2,506 games (`2025`–`2027`, beating L10 MAE every season) and 704 real DraftKings closing lines: **Totals** improved from `46.7% / -46.18u` (L10) to **`52.6% / +1.64u`** (`+47.8u` swing); **Spreads** remain research-only / injury-sensitive (`45.6%–49.6%` without full historical injury pricing).
 
 ### 2. How Bets Are Selected (Automated Full-Slate Scanner & 4-Gate Filter)
 
@@ -59,11 +59,12 @@ Run the full slate in one command with `python3 -m nba.scan` (pulls free ESPN Co
 
 ### 3. Current Gaps (Future Iteration Backlog)
 
-- **Simple NBA game baseline:** L10 raw scoring doesn't adjust for opponent strength, pace, rest/B2B, or injuries, and lacks calibrated cover probabilities (kept untouched at `4–1` so far).
+- **NBA spread injury pricing:** Game Model v2 beats L10 on Margin/Total MAE and closing DraftKings Totals (`52.6%`), but NBA spreads remain injury-sensitive against sharp closing lines and stay research-tagged.
 - **NBA props limited to 3PM:** Points, Rebounds, Assists, and PRA aren't modeled yet.
 - **Automated Closing Line Value (CLV) logging:** Closing lines before tipoff aren't automatically snapped and stored after scanning.
 
 ### Model Change Log
 
+- **`2026-12-02` (`game_v2`):** Added NBA Game Model v2 (`nba/game_v2.py`: Adjusted Efficiency × Pace + B2B rest + value-weighted new injuries + calibrated cover/O/U/win probabilities) side-by-side with L10 in `nba.scan`; backtested `52.6% (+1.64u)` vs L10 `46.7% (-46.18u)` on 704 real DraftKings closing totals (spreads kept research-only).
 - **`2026-12-02` (`5ef4dc4`):** Added automated new-vs-ongoing injury reallocation + Under-trap auto-block (`nba/injury_adjust.py`), backtest-verified opponent 3PA/100 multiplier (`w=0.25`, `nba/model_v3_context.py`; blowout kept as diagnostic flag only), free ESPN Core DK 3PM props + one-command scanner (`python3 -m nba.scan` / `--hardrock`), and kept L10 game spread/total baseline untouched.
 - **`2026-11-28` (`7d079be`):** Initial 3-model NBA 3PM baseline (`opportunity_m5_a20`, `opportunity_nb10`, `v3_m150_p100_nb10`) + L10 game spread/total baseline (`+2.21` margin / `-0.25` total bias) + manual 4-gate filter.

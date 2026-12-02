@@ -196,6 +196,17 @@ class ScanGateTests(unittest.TestCase):
         self.assertIn("DET -4.5", res["spreadLean"])
         self.assertEqual(res["kalshi"]["DET"]["yesAsk"], 0.65)
 
+        v2_pred = {
+            "projHomePts": 118.0, "projAwayPts": 110.0, "projMargin": 8.0, "projTotal": 228.0,
+            "injuryAdj": {"waitForOfficialReport": False, "questionableStars": 0},
+        }
+        res_v2 = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_pred)
+        self.assertEqual(res_v2["v2Total"], 228.0)
+        self.assertGreater(res_v2["v2Probs"]["homeCoverProb"], 0.50)
+        self.assertGreater(res_v2["v2Probs"]["overProb"], 0.55)
+        self.assertIn("DET", res_v2["kalshiEdge"])
+        self.assertEqual(res_v2["spreadNote"], "research_only_injury_sensitive")
+
     def test_hardrock_enrichment_only_queries_qualified_games(self):
         class FakeStore:
             def __init__(self):

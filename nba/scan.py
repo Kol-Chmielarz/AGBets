@@ -14,6 +14,13 @@ from zoneinfo import ZoneInfo
 from nba.analytics import american_implied
 from nba.context_history import CollectionError, normalize_summary
 from nba.free_props import fetch_free_props, parse_pickcenter_odds
+from nba.game_v2 import (
+    STANDARD_IMPLIED as GAME_STANDARD_IMPLIED,
+    game_injury_adjustment,
+    game_probabilities,
+    load_live_efficiency_ratings,
+    predict_game_v2,
+)
 from nba.injury_adjust import (
     apply_injury_adjustment,
     classify_team_absences,
@@ -283,8 +290,8 @@ def evaluate_player_prop(
     }
 
 
-def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_absences, away_absences):
-    """Score unchanged L10 game spread/total baseline against DraftKings Pickcenter and Kalshi."""
+def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_absences, away_absences, v2_pred=None):
+    """Score unchanged L10 game spread/total baseline alongside calibrated Game Model v2."""
     home_pf = finite_number((home_stats or {}).get("pointsFor"))
     home_pa = finite_number((home_stats or {}).get("pointsAgainst"))
     away_pf = finite_number((away_stats or {}).get("pointsFor"))
@@ -333,7 +340,7 @@ def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_a
         suffix = str(c.get("ticker", "")).rsplit("-", 1)[-1]
         kalshi_quotes[suffix] = {"yesAsk": c.get("yesAsk"), "noAsk": c.get("noAsk")}
 
-    return {
+    result = {
         "gameId": str(game["id"]),
         "matchup": f"{away_abbr} @ {home_abbr}",
         "date": game.get("date"),
@@ -352,11 +359,55 @@ def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_a
         "injuryChaosFlag": chaos_players >= 4,
         "kalshi": kalshi_quotes,
     }
+    if v2_pred:
+        probs = game_probabilities(v2_pred["projMargin"], v2_pred["projTotal"], dk_spread, dk_total)
+        inj_info = v2_pred.get("injuryAdj") or {}
+        v2_total_lean = None
+        v2_total_edge = None
+        v2_total_qualified = False
+        if dk_total is not None and "overProb" in probs:
+            settled = max(1e-6, 1.0 - probs.get("totalPushProb", 0.0))
+            ov_e = probs["overProb"] / settled - GAME_STANDARD_IMPLIED
+            un_e = probs["underProb"] / settled - GAME_STANDARD_IMPLIED
+            if ov_e >= un_e:
+                v2_total_lean = f"Over {dk_total:g}"
+                v2_total_edge = round(ov_e, 4)
+            else:
+                v2_total_lean = f"Under {dk_total:g}"
+                v2_total_edge = round(un_e, 4)
+            v2_total_qualified = bool(
+                v2_total_edge >= 0.03
+                and not inj_info.get("waitForOfficialReport")
+                and not result["injuryChaosFlag"]
+            )
+        kalshi_edge = {}
+        if "homeWinProb" in probs:
+            h_q = kalshi_quotes.get(home_abbr)
+            a_q = kalshi_quotes.get(away_abbr)
+            if h_q and h_q.get("yesAsk") is not None:
+                kalshi_edge[home_abbr] = round(probs["homeWinProb"] - float(h_q["yesAsk"]), 4)
+            if a_q and a_q.get("yesAsk") is not None:
+                kalshi_edge[away_abbr] = round(probs["awayWinProb"] - float(a_q["yesAsk"]), 4)
+        result.update({
+            "v2HomePts": v2_pred["projHomePts"],
+            "v2AwayPts": v2_pred["projAwayPts"],
+            "v2Margin": v2_pred["projMargin"],
+            "v2Total": v2_pred["projTotal"],
+            "v2InjuryAdj": inj_info,
+            "v2Probs": probs,
+            "v2TotalLean": v2_total_lean,
+            "v2TotalEdge": v2_total_edge,
+            "v2TotalQualified": v2_total_qualified,
+            "kalshiEdge": kalshi_edge,
+            "spreadNote": "research_only_injury_sensitive",
+        })
+    return result
 
 
 def _team_opp_context_and_recent(boxes_by_id, team_history, team_id, season):
-    """Build recent completed team boxscore player lists and opponent 3PA/100 allowed."""
+    """Build recent completed team boxscore player lists, opponent 3PA/100, and normalized games."""
     recent_games = []
+    normalized_games = []
     opp_3pa_sum = 0.0
     opp_3pm_sum = 0.0
     poss_sum = 0.0
@@ -369,6 +420,7 @@ def _team_opp_context_and_recent(boxes_by_id, team_history, team_id, season):
         recent_games.append({"id": eid, "date": event.get("date"), "players": players})
         try:
             norm = normalize_summary(summary, expected_id=eid, expected_season=season)
+            normalized_games.append(norm)
             other = norm["away"] if norm["home"]["id"] == str(team_id) else norm["home"]
             poss = norm.get("estimatedPossessions")
             if poss and other.get("fg3a") is not None and other.get("fg3m") is not None:
@@ -381,7 +433,7 @@ def _team_opp_context_and_recent(boxes_by_id, team_history, team_id, season):
         "opp3paPer100": round((opp_3pa_sum / poss_sum) * 100.0, 2) if poss_sum > 0 else None,
         "opp3pPct": round(opp_3pm_sum / opp_3pa_sum, 4) if opp_3pa_sum > 0 else None,
         "league3paPer100": DEFAULT_LEAGUE_3PA,
-    }
+    }, normalized_games
 
 
 def _match_odds_event(game, events):
@@ -547,12 +599,21 @@ def run_scan(
         home_agg = aggregate_team_games(game["home"]["name"], home_rows, home_rest, target_date_obj)
         away_agg = aggregate_team_games(game["away"]["name"], away_rows, away_rest, target_date_obj)
 
-        home_recent, home_ctx = _team_opp_context_and_recent(boxes_by_id, home_hist, home_id, season)
-        away_recent, away_ctx = _team_opp_context_and_recent(boxes_by_id, away_hist, away_id, season)
+        home_recent, home_ctx, home_norm = _team_opp_context_and_recent(boxes_by_id, home_hist, home_id, season)
+        away_recent, away_ctx, away_norm = _team_opp_context_and_recent(boxes_by_id, away_hist, away_id, season)
         home_abs = classify_team_absences(home_id, team_injury_snapshots.get(home_id), home_recent)
         away_abs = classify_team_absences(away_id, team_injury_snapshots.get(away_id), away_recent)
 
-        game_line = evaluate_game_lines(game, home_agg, away_agg, pickcenter, kalshi, home_abs, away_abs)
+        ratings = load_live_efficiency_ratings(day, extra_games=home_norm + away_norm)
+        g_inj = game_injury_adjustment(home_abs, away_abs)
+        v2_pred = predict_game_v2(
+            ratings, home_id, away_id,
+            home_b2b=bool(home_rest.get("backToBack")),
+            away_b2b=bool(away_rest.get("backToBack")),
+            injury_adj=g_inj,
+        )
+
+        game_line = evaluate_game_lines(game, home_agg, away_agg, pickcenter, kalshi, home_abs, away_abs, v2_pred=v2_pred)
         game_line["propsCount"] = free_props["count"]
         game_summaries.append(game_line)
 
@@ -680,16 +741,24 @@ def format_scan_text(result):
                 f"  [PASS] {c['player']} ({c['team']}) {side_txt} ({c['odds']:+d}) | "
                 f"AdjV3 edge {c['edges']['adjV3']:+.1%} -> {', '.join(c['rejectReasons'])}"
             )
-    lines.extend(["", "=== GAME LINES (L10 BASELINE vs DK PICKCENTER) ==="])
+    lines.extend(["", "=== GAME LINES (L10 BASELINE + GAME MODEL V2 vs DK PICKCENTER) ==="])
     for g in result["gameLines"]:
         sp = f"{g['dkHomeSpread']:+g}" if g["dkHomeSpread"] is not None else "n/a"
         tot = f"{g['dkTotal']:g}" if g["dkTotal"] is not None else "n/a"
         chaos = f" [CHAOS:{g['injuryChaosCount']}]" if g["injuryChaosFlag"] else ""
+        wait = " [WAIT: Q-STARS]" if (g.get("v2InjuryAdj") or {}).get("waitForOfficialReport") else ""
+        t_play = " [V2 TOTAL PLAY]" if g.get("v2TotalQualified") else ""
+        v2_txt = ""
+        if g.get("v2Total") is not None:
+            probs = g.get("v2Probs") or {}
+            t_edge = f" ({g['v2TotalEdge']:+.1%})" if g.get("v2TotalEdge") is not None else ""
+            w_p = f" Win {probs['homeWinProb']:.0%}" if "homeWinProb" in probs else ""
+            v2_txt = f" | V2 Mgn {g['v2Margin']} Tot {g['v2Total']} [{g.get('v2TotalLean') or 'n/a'}{t_edge}{w_p}]"
         lean_s = f"{g['spreadLean']} ({g['marginEdgePts']:+.1f} pts)" if g["spreadLean"] else "n/a"
         lean_t = f"{g['totalLean']} ({g['totalEdgePts']:+.1f} pts)" if g["totalLean"] else "n/a"
         lines.append(
-            f"  {g['matchup']:11s} | DK {sp} / O/U {tot} | Model Mgn {g['projMargin']} Tot {g['projTotal']} | "
-            f"Leans: {lean_s} | {lean_t} | Props:{g['propsCount']}{chaos}"
+            f"  {g['matchup']:11s} | DK {sp} / O/U {tot} | L10 Mgn {g['projMargin']} Tot {g['projTotal']} "
+            f"({lean_s} | {lean_t}){v2_txt} | Props:{g['propsCount']}{t_play}{wait}{chaos}"
         )
     return "\n".join(lines)
 
