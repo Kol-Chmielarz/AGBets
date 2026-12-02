@@ -1,0 +1,49 @@
+import unittest
+
+from nfl.model_v4 import (
+    anchored_prior,
+    calibrated_prop_probabilities,
+    fit_variance_curve,
+    sigma_for_mean,
+)
+
+
+class NflModelV4Tests(unittest.TestCase):
+    def test_anchored_prior_shrinks_early_season_toward_prior_season(self):
+        hist = [
+            {"season": 2025, "stats": {"rushing_yards": 90.0}},
+            {"season": 2025, "stats": {"rushing_yards": 85.0}},
+            {"season": 2025, "stats": {"rushing_yards": 95.0}},
+            {"season": 2025, "stats": {"rushing_yards": 90.0}},
+            {"season": 2026, "stats": {"rushing_yards": 20.0}},
+        ]
+        val = anchored_prior(hist, "rushing_yards", 2026, k0=4.0)
+        # Should NOT collapse to 20 after 1 bad game!
+        self.assertGreater(val, 70.0)
+        self.assertLess(val, 92.0)
+
+    def test_heteroscedastic_variance_scales_with_mean(self):
+        preds = [20.0, 25.0, 30.0, 80.0, 90.0, 100.0] * 10
+        actuals = [15.0, 30.0, 22.0, 45.0, 125.0, 60.0] * 10
+        vm = fit_variance_curve(preds, actuals, "rushing_yards")
+        self.assertGreater(sigma_for_mean(90.0, vm), sigma_for_mean(20.0, vm))
+
+    def test_gamma_and_nb_and_scaled_empirical_probabilities_are_valid(self):
+        vm = {"gamma": 0.5, "c0": 3.5, "floor": 12.0, "bias": 0.0, "z_residuals": [-1.2, -0.5, 0.0, 0.5, 1.3]}
+        for fam in ("scaled_empirical", "gamma"):
+            p = calibrated_prop_probabilities(70.0, 70.5, vm, family=fam)
+            self.assertAlmostEqual(p["over_probability"] + p["under_probability"] + p["push_probability"], 1.0, places=5)
+            self.assertGreater(p["over_probability"], 0.25)
+            self.assertLess(p["over_probability"], 0.75)
+
+        vm_cnt = {"gamma": 0.5, "c0": 0.9, "floor": 1.0, "bias": 0.0, "z_residuals": [-1.0, 0.0, 1.0]}
+        p_nb = calibrated_prop_probabilities(5.0, 4.5, vm_cnt, family="negative_binomial")
+        self.assertAlmostEqual(p_nb["over_probability"] + p_nb["under_probability"] + p_nb["push_probability"], 1.0, places=5)
+        self.assertGreater(p_nb["over_probability"], 0.45)
+
+        p_int = calibrated_prop_probabilities(5.0, 5.0, vm_cnt, family="negative_binomial")
+        self.assertGreater(p_int["push_probability"], 0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()

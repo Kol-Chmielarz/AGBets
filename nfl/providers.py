@@ -458,15 +458,13 @@ class NFLProvider:
         """Free public DraftKings player prop lines from ESPN Core API (main O/U lines)."""
         event_id = _id(event_id, "event ID")
         provider_id = _id(provider_id, "provider ID")
-        props = []
         by_player = {}
-        seen = set()
         meta = {"source": "ESPN Core / DraftKings props (unofficial)", "stale": False}
-        for page in (1, 2):
+        for page in range(1, 5):
             raw, page_meta = self._fetch(
                 f"/events/{event_id}/competitions/{event_id}/odds/{provider_id}/propBets",
                 ttl=120,
-                params={"limit": 250, "page": page},
+                params={"limit": 1000, "page": page},
                 base=CORE,
                 source="ESPN Core / DraftKings props (unofficial)",
             )
@@ -488,9 +486,12 @@ class NFLProvider:
                 if not match:
                     continue
                 athlete_id = match.group(1)
-                if (athlete_id, market) in seen:
-                    continue
-                seen.add((athlete_id, market))
+                is_half = abs((cur_val % 1.0) - 0.5) < 1e-6
+                existing = by_player.get(athlete_id, {}).get(market)
+                if existing is not None:
+                    existing_half = abs((existing["line"] % 1.0) - 0.5) < 1e-6
+                    if existing_half or not is_half:
+                        continue
                 open_val = _number(((item.get("open") or {}).get("target") or {}).get("value"))
                 move = round(cur_val - open_val, 2) if open_val is not None else None
                 entry = {
@@ -501,10 +502,10 @@ class NFLProvider:
                     "move": move,
                     "last_updated": item.get("lastUpdated"),
                 }
-                props.append(entry)
                 by_player.setdefault(athlete_id, {})[market] = entry
             if int(raw.get("pageCount") or 1) <= page:
                 break
+        props = [entry for markets in by_player.values() for entry in markets.values()]
         return {
             "data": {
                 "event_id": event_id,

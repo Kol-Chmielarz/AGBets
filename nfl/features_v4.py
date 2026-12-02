@@ -1,0 +1,353 @@
+"""Strictly prior-only NFL v4 features: position-specific defense, NGS, weather, and QB context."""
+from __future__ import annotations
+
+from collections import defaultdict
+import csv
+import gzip
+from pathlib import Path
+import statistics
+
+from nfl.environment import classify_roof
+from nfl.model import game_day, num
+from nfl.model_v2 import ROOT, load_dataset, team_key
+
+EXTRA_STAT_COLS = (
+    "position_group",
+    "passing_cpoe",
+    "passing_air_yards",
+    "passing_epa",
+    "rushing_epa",
+    "receiving_air_yards",
+    "receiving_yards_after_catch",
+    "target_share",
+    "air_yards_share",
+    "wopr",
+    "sacks_suffered",
+)
+
+POS_BUCKETS = {"RB", "HB", "FB", "WR", "TE", "QB"}
+
+
+def _mean(values):
+    clean = [v for v in values if v is not None]
+    return statistics.fmean(clean) if clean else None
+
+
+def normalize_pos_bucket(position, position_group=None):
+    pos = str(position or position_group or "").strip().upper()
+    if pos in {"RB", "HB", "FB"}:
+        return "RB"
+    if pos == "WR":
+        return "WR"
+    if pos == "TE":
+        return "TE"
+    if pos == "QB":
+        return "QB"
+    return "OTHER"
+
+
+def load_ngs_data(advanced_dir, seasons=(2024, 2025, 2026)):
+    """Load weekly Next Gen Stats strictly excluding season-summary week == 0 rows."""
+    adv_dir = Path(advanced_dir)
+    wanted = {int(s) for s in seasons}
+    ngs = {"rushing": defaultdict(list), "receiving": defaultdict(list), "passing": defaultdict(list)}
+    specs = {
+        "rushing": (
+            "ngs_rushing.csv.gz",
+            {
+                "ngs_ryoe_per_att": "rush_yards_over_expected_per_att",
+                "ngs_eight_box_pct": "percent_attempts_gte_eight_defenders",
+                "ngs_rush_eff": "efficiency",
+            },
+        ),
+        "receiving": (
+            "ngs_receiving.csv.gz",
+            {
+                "ngs_separation": "avg_separation",
+                "ngs_air_yards_share": "percent_share_of_intended_air_yards",
+                "ngs_yac_above_exp": "avg_yac_above_expectation",
+                "ngs_cushion": "avg_cushion",
+            },
+        ),
+        "passing": (
+            "ngs_passing.csv.gz",
+            {
+                "ngs_cpoe": "completion_percentage_above_expectation",
+                "ngs_intended_air_yards": "avg_intended_air_yards",
+                "ngs_time_to_throw": "avg_time_to_throw",
+            },
+        ),
+    }
+    for kind, (filename, col_map) in specs.items():
+        path = adv_dir / filename
+        if not path.is_file():
+            continue
+        with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as handle:
+            for row in csv.DictReader(handle):
+                if str(row.get("season_type") or "").upper() != "REG":
+                    continue
+                season = num(row.get("season"))
+                week = num(row.get("week"))
+                pid = str(row.get("player_gsis_id") or "").strip()
+                if not pid or season is None or week is None:
+                    continue
+                season_i, week_i = int(season), int(week)
+                # CRITICAL: week == 0 is the full-season summary row — never include!
+                if season_i not in wanted or week_i <= 0:
+                    continue
+                metrics = {dst: num(row.get(src)) for dst, src in col_map.items()}
+                ngs[kind][pid].append({"season": season_i, "week": week_i, **metrics})
+        for pid in ngs[kind]:
+            ngs[kind][pid].sort(key=lambda r: (r["season"], r["week"]))
+    return ngs
+
+
+def ngs_features_before(ngs_index, kind, player_id, target_season, target_week, window=5):
+    """Strictly prior weekly NGS rolling means (season/week strictly before target)."""
+    rows = ngs_index.get(kind, {}).get(str(player_id), [])
+    target_key = (int(target_season), int(target_week))
+    prior = [r for r in rows if (r["season"], r["week"]) < target_key][-window:]
+    if kind == "rushing":
+        keys = ("ngs_ryoe_per_att", "ngs_eight_box_pct", "ngs_rush_eff")
+    elif kind == "receiving":
+        keys = ("ngs_separation", "ngs_air_yards_share", "ngs_yac_above_exp", "ngs_cushion")
+    else:
+        keys = ("ngs_cpoe", "ngs_intended_air_yards", "ngs_time_to_throw")
+    return {k: _mean([r.get(k) for r in prior]) for k in keys}
+
+
+def load_rich_nfl_data(data_dir=None, advanced_dir=None, overlay_path=None, seasons=(2024, 2025, 2026), as_of=None):
+    """Load base v2 dataset enriched with extra player_stats columns, ESPN<->GSIS IDs, and NGS."""
+    data_dir = Path(data_dir or ROOT / "data" / "nfl-history")
+    advanced_dir = Path(advanced_dir or data_dir.parent / "nfl-advanced")
+    overlay = Path(overlay_path) if overlay_path else (data_dir.parent / "nfl-reconciliation" / "overlay.json")
+    dataset = load_dataset(data_dir, overlay_path=overlay if overlay.exists() else None, seasons=seasons, as_of=as_of)
+
+    extra_by_key = {}
+    espn_to_gsis = {}
+    gsis_to_espn = {}
+    for season in seasons:
+        roster_path = data_dir / f"{season}-rosters.csv"
+        if roster_path.is_file():
+            with roster_path.open(encoding="utf-8-sig", newline="") as handle:
+                for r in csv.DictReader(handle):
+                    gsis = str(r.get("gsis_id") or "").strip()
+                    espn = str(r.get("espn_id") or "").strip()
+                    if gsis and espn:
+                        espn_to_gsis[espn] = gsis
+                        gsis_to_espn[gsis] = espn
+        ps_path = data_dir / f"{season}-player_stats.csv"
+        if ps_path.is_file():
+            with ps_path.open(encoding="utf-8-sig", newline="") as handle:
+                for r in csv.DictReader(handle):
+                    if str(r.get("season_type") or "").upper() != "REG":
+                        continue
+                    pid = str(r.get("player_id") or "").strip()
+                    gid = str(r.get("game_id") or "").strip()
+                    if not pid or not gid:
+                        continue
+                    extra = {}
+                    for col in EXTRA_STAT_COLS:
+                        extra[col] = r.get(col) if col == "position_group" else num(r.get(col))
+                    extra_by_key[(pid, gid)] = extra
+
+    for row in dataset["rows"]:
+        extra = extra_by_key.get((row["player_id"], row["event_id"]), {})
+        row["extra"] = extra
+        row["pos_bucket"] = normalize_pos_bucket(row.get("position"), extra.get("position_group"))
+
+    dataset["espn_to_gsis"] = espn_to_gsis
+    dataset["gsis_to_espn"] = gsis_to_espn
+    dataset["ngs"] = load_ngs_data(advanced_dir, seasons=seasons)
+    return dataset
+
+
+class PositionDefenseIndex:
+    """Strictly prior-day position-specific opponent defense allowed (RB rush != QB scrambles)."""
+
+    def __init__(self, rows):
+        by_game_def = defaultdict(lambda: {
+            "date": None,
+            "rb_rush_yds": 0.0,
+            "rb_carries": 0.0,
+            "wr_rec_yds": 0.0,
+            "wr_receptions": 0.0,
+            "te_rec_yds": 0.0,
+            "te_receptions": 0.0,
+            "rb_rec_yds": 0.0,
+            "rb_receptions": 0.0,
+            "qb_pass_yds": 0.0,
+            "qb_completions": 0.0,
+            "qb_attempts": 0.0,
+        })
+        for r in rows:
+            eid = r.get("event_id")
+            opp = team_key(r.get("opponent"))
+            day = game_day(r.get("date"))
+            if not eid or not opp or day is None:
+                continue
+            slot = by_game_def[(eid, opp)]
+            slot["date"] = day
+            bucket = r.get("pos_bucket") or normalize_pos_bucket(r.get("position"))
+            st = r.get("stats") or {}
+            if bucket == "RB":
+                slot["rb_rush_yds"] += num(st.get("rushing_yards")) or 0.0
+                slot["rb_carries"] += num(st.get("rushing_attempts")) or 0.0
+                slot["rb_rec_yds"] += num(st.get("receiving_yards")) or 0.0
+                slot["rb_receptions"] += num(st.get("receptions")) or 0.0
+            elif bucket == "WR":
+                slot["wr_rec_yds"] += num(st.get("receiving_yards")) or 0.0
+                slot["wr_receptions"] += num(st.get("receptions")) or 0.0
+            elif bucket == "TE":
+                slot["te_rec_yds"] += num(st.get("receiving_yards")) or 0.0
+                slot["te_receptions"] += num(st.get("receptions")) or 0.0
+            elif bucket == "QB":
+                slot["qb_pass_yds"] += num(st.get("passing_yards")) or 0.0
+                slot["qb_completions"] += num(st.get("completions")) or 0.0
+                slot["qb_attempts"] += num(st.get("passing_attempts")) or 0.0
+
+        self.by_team = defaultdict(list)
+        self.all_games = []
+        for (_, opp), slot in by_game_def.items():
+            rec = {"team": opp, **slot}
+            self.by_team[opp].append(rec)
+            self.all_games.append(rec)
+        for opp in self.by_team:
+            self.by_team[opp].sort(key=lambda r: r["date"])
+        self.all_games.sort(key=lambda r: r["date"])
+
+    def features_before(self, defense_team, pos_bucket, cutoff_date):
+        cutoff = game_day(cutoff_date)
+        opp = team_key(defense_team)
+        prior = [r for r in self.by_team.get(opp, []) if r["date"] < cutoff]
+        recent5 = prior[-5:]
+        recent10 = prior[-10:]
+        league = [r for r in self.all_games if r["date"] < cutoff][-256:]
+
+        def _ratio(field):
+            o5 = _mean([r[field] for r in recent5])
+            lg = _mean([r[field] for r in league])
+            return (o5 / lg) if (o5 is not None and lg and lg > 0) else None
+
+        rb_yds5 = sum(r["rb_rush_yds"] for r in recent5)
+        rb_car5 = sum(r["rb_carries"] for r in recent5)
+        pos_prefix = "wr" if pos_bucket == "WR" else "te" if pos_bucket == "TE" else "rb"
+
+        return {
+            "opp_rb_rush_yds5": _mean([r["rb_rush_yds"] for r in recent5]),
+            "opp_rb_rush_yds10": _mean([r["rb_rush_yds"] for r in recent10]),
+            "opp_rb_rush_yds_ratio": _ratio("rb_rush_yds"),
+            "opp_rb_ypc_allowed5": (rb_yds5 / rb_car5) if rb_car5 > 0 else None,
+            "opp_pass_yds_ratio": _ratio("qb_pass_yds"),
+            "opp_comp_ratio": _ratio("qb_completions"),
+            "opp_pos_rec_yds_ratio": _ratio(f"{pos_prefix}_rec_yds"),
+            "opp_pos_rec_ratio": _ratio(f"{pos_prefix}_receptions"),
+        }
+
+
+class QbProfileIndex:
+    """Strictly prior-day QB mobility and passing-volume index keyed by QB gsis_id."""
+
+    def __init__(self, rows):
+        self.by_qb = defaultdict(list)
+        for r in rows:
+            if (r.get("pos_bucket") or normalize_pos_bucket(r.get("position"))) != "QB":
+                continue
+            day = game_day(r.get("date"))
+            if day is None:
+                continue
+            st = r.get("stats") or {}
+            if (num(st.get("passing_attempts")) or 0.0) < 5.0:
+                continue
+            self.by_qb[r["player_id"]].append({
+                "date": day,
+                "rush_yds": num(st.get("rushing_yards")) or 0.0,
+                "pass_yds": num(st.get("passing_yards")) or 0.0,
+            })
+        for qb_id in self.by_qb:
+            self.by_qb[qb_id].sort(key=lambda r: r["date"])
+
+    def stats_before(self, qb_id, cutoff_date, window=5):
+        if not qb_id:
+            return {"qb_prior_rush_ypg": None, "qb_prior_pass_ypg": None}
+        cutoff = game_day(cutoff_date)
+        prior = [r for r in self.by_qb.get(str(qb_id), []) if r["date"] < cutoff][-window:]
+        if not prior:
+            return {"qb_prior_rush_ypg": None, "qb_prior_pass_ypg": None}
+        return {
+            "qb_prior_rush_ypg": _mean([r["rush_yds"] for r in prior]),
+            "qb_prior_pass_ypg": _mean([r["pass_yds"] for r in prior]),
+        }
+
+
+def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
+    """Strictly pregame Vegas, roof, weather (wind/temp), and starting-QB profile features."""
+    if not game:
+        return {
+            "vegas_total": None,
+            "vegas_team_spread": None,
+            "vegas_implied_team_total": None,
+            "vegas_implied_opp_total": None,
+            "is_indoor": None,
+            "is_div_game": None,
+            "effective_wind": None,
+            "high_wind": None,
+            "cold_temp": None,
+            "qb_changed": qb_changed,
+            "qb_prior_rush_ypg": None,
+            "qb_prior_pass_ypg": None,
+        }
+    team = team_key(team)
+    is_home = team == team_key(game.get("home_team"))
+    total_line = num(game.get("total_line"))
+    raw_spread = num(game.get("spread_line"))
+    team_spread = (-raw_spread if is_home else raw_spread) if raw_spread is not None else None
+    imp_own = (total_line - team_spread) / 2.0 if (total_line is not None and team_spread is not None) else None
+    imp_opp = (total_line + team_spread) / 2.0 if (total_line is not None and team_spread is not None) else None
+
+    roof_raw = str(game.get("roof") or "").strip().lower()
+    if roof_raw in {"dome", "closed"}:
+        is_indoor = 1.0
+    elif roof_raw in {"outdoors", "open"}:
+        is_indoor = 0.0
+    else:
+        inferred = classify_roof({"fullName": game.get("stadium")}, game.get("home_team"))
+        is_indoor = 1.0 if inferred == "dome" else 0.0 if inferred == "outdoors" else None
+
+    div_raw = str(game.get("div_game") or "").strip()
+    is_div = 1.0 if div_raw == "1" else 0.0 if div_raw == "0" else None
+
+    wind_val = num(game.get("wind"))
+    temp_val = num(game.get("temp"))
+    if live_weather:
+        vals = (live_weather.get("forecast") or {}).get("values") or {}
+        if vals.get("wind_speed_10m") is not None:
+            wind_val = num(vals.get("wind_speed_10m"))
+        if vals.get("temperature_2m") is not None:
+            temp_val = num(vals.get("temperature_2m"))
+
+    if is_indoor == 1.0:
+        effective_wind = 0.0
+        high_wind = 0.0
+        cold_temp = 0.0
+    else:
+        effective_wind = wind_val
+        high_wind = float(wind_val >= 15.0) if wind_val is not None else None
+        cold_temp = float(temp_val <= 35.0) if temp_val is not None else None
+
+    qb_id = game.get("home_qb_id") if is_home else game.get("away_qb_id")
+    qb_stats = qb_index.stats_before(qb_id, game.get("gameday")) if qb_index else {"qb_prior_rush_ypg": None, "qb_prior_pass_ypg": None}
+
+    return {
+        "vegas_total": total_line,
+        "vegas_team_spread": team_spread,
+        "vegas_implied_team_total": imp_own,
+        "vegas_implied_opp_total": imp_opp,
+        "is_indoor": is_indoor,
+        "is_div_game": is_div,
+        "effective_wind": effective_wind,
+        "high_wind": high_wind,
+        "cold_temp": cold_temp,
+        "qb_changed": qb_changed,
+        **qb_stats,
+    }
