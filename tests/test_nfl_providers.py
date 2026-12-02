@@ -136,6 +136,38 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["data"]["season"], "2025")
         self.assertIn("2025", result["meta"]["warning"])
 
+    def test_free_props_uses_limit_1000_and_prefers_half_lines(self):
+        calls = []
+
+        class RecordingCache:
+            def fetch_json(self, url, ttl=60, source="", headers=None):
+                calls.append(url)
+                return {
+                    "data": {
+                        "pageCount": 1,
+                        "items": [
+                            {
+                                "type": {"id": "12", "name": "Total Rushing Yards"},
+                                "athlete": {"$ref": "http://sports.core.api.espn.com/v2/.../athletes/999"},
+                                "current": {"target": {"value": 50.0}},
+                                "open": {"target": {"value": 50.0}},
+                            },
+                            {
+                                "type": {"id": "12", "name": "Total Rushing Yards"},
+                                "athlete": {"$ref": "http://sports.core.api.espn.com/v2/.../athletes/999"},
+                                "current": {"target": {"value": 72.5}},
+                                "open": {"target": {"value": 69.5}},
+                            },
+                        ],
+                    },
+                    "meta": {"source": source, "stale": False},
+                }
+
+        out = NFLProvider(RecordingCache()).free_props("401873085")
+        self.assertIn("limit=1000", calls[0])
+        self.assertEqual(out["data"]["by_player"]["999"]["rushing_yards"]["line"], 72.5)
+        self.assertEqual(out["data"]["by_player"]["999"]["rushing_yards"]["move"], 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()
