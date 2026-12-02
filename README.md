@@ -35,16 +35,28 @@ Personal NFL sports betting model and unit ledger built around free public data 
 
 ### 1. Statistical Models
 
-- **NFL Player Props (`nfl/model_v2.py` & `nfl/model_v3.py`):** Walk-forward Ridge regression covering completions, passing yards, rushing yards, receptions, and receiving yards. Features combine core player volume, workload/snap share, opponent defense, pregame Vegas spread/total/implied team total, stadium roof/dome, divisional flag, and prior-game QB continuity, paired with empirical residual calibration for Over/Under/Push probabilities.
-- **Game Environment & Market Context:** Kickoff weather flags (`nfl/environment.py`), official injury status, ESPN Core DraftKings reference prop lines, and free Kalshi `KXNFLGAME` game-winner quotes.
+- **NFL Player Props (`nfl/model_v4.py`, `nfl/features_v4.py`, plus `v2`/`v3` consensus):**
+  - Expanding walk-forward Ridge regression + two-stage **Volume × Efficiency** challenger (`vol_eff`) anchored to a multi-window + prior-season shrinkage prior (replacing reactive `ewma_half3`).
+  - Uses compact, orthogonal per-market features: Next Gen Stats (RYOE, 8-man box %, separation, air-yards share, YAC above expectation, CPOE), position-specific opponent defense (RB rushing excludes QB scrambles; WR/TE/RB receiving split separately), Vegas spread/total/implied team totals, kickoff wind/temp/dome, and QB mobility/pass-volume profiles.
+  - **Heteroscedastic Calibration:** Replaced pooled additive residuals with mean-scaled `sigma(mu)` distributions (`scaled_empirical` / `gamma` / `negative_binomial`), cutting 2026 calibration error across markets (`receptions` ECE `0.0062`, `receiving_yards` `0.0151`, `rushing_yards` `0.0207`) and eliminating `passing_yards`'s `-5.1` yd bias.
+  - **Market Focus (Backtest-Proven):** Default scanner targets **`receptions`, `receiving_yards`, and `completions`** (`187–135`, `58.1%`, `+35.0u`, `72.5%` CLV on real 2026 Week 1–12 DraftKings lines); `rushing_yards` (`42.5%`) and `passing_yards` (`39.5%`) are excluded by default (`--all-markets` for research only), and unmodeled NFL game spreads/totals are paused.
 
-### 2. How Bets Are Selected
+### 2. How Bets Are Selected (Automated 4-Gate Scanner)
 
-1. **Model Edge vs. Reference Price:** Compare calibrated Over/Under probabilities against DraftKings implied and no-vig fair probabilities.
-2. **Injury, Weather & Game-Script Sanity Check:** Verify active/inactive reports, kickoff wind/precip/dome flags, and QB/OL availability before locking in plays.
-3. **Sizing & Discipline:** Straight bets only (`0.75u`–`1.00u`; parlays and extras excluded).
+Run the full slate in one command with `python3 -m nfl.scan` (free ESPN Core DraftKings lines + Open-Meteo weather + Kalshi `KXNFLGAME`, with optional `--hardrock` to verify live two-way Hard Rock FL prices on shortlisted games only at `1` Odds API credit/game):
+
+1. **Multi-Model Consensus & Edge Floor:** Require `v2`, `v3`, `v4`, and `vol_eff` consensus on the same side with calibrated `v4` edge `>= 4.0%`.
+2. **Automated Injury Reallocation & Weather Filter (`nfl/injury_adjust.py`):** Classifies `Out`/`Doubtful` teammates as **new** vs. **ongoing** from the team's last 4 games, auto-blocks **Unders** when vacated RB carries (`>= 6`) or WR/TE targets (`>= 4.5`) trigger a usage spike, flags `QB Out` / `2+ OL Out`, and blocks passing/receiving Overs in outdoor `high_wind` (`>= 15 mph`) or severe weather.
+3. **Volume Stress Test & Anti-Steam Filter:** Re-runs each candidate at `±3 carries` / `±2 targets` / `±4 attempts` and blocks fading `>= 2.0` yd (`>= 0.5` rec/comp) sharp line movement against our side.
+4. **Sizing & Price Discipline:** Straight player props only (`0.50u`–`1.00u`); `--hardrock` verifies live two-way Hard Rock FL odds and flags heavy juice (`< -145`).
 
 ### 3. Current Gaps (Future Iteration Backlog)
 
-- **Rushing-defense & game-script sensitivity:** Audit whether opponent run-defense weakness and lopsided spread scripts are under-weighted on RB rushing-yard props (e.g., Week 12 Under misses).
-- **Live Hard Rock FL pricing & CLV:** Reference lines come from ESPN Core DraftKings rather than live multi-book/Hard Rock FL feeds, and closing lines aren't logged automatically yet.
+- **No calibrated NFL game spread/total model:** Spreads/totals are paused until a dedicated EPA + QB + key-number game model is built and backtested.
+- **Rushing & passing yards negative ROI vs. market:** Both markets lagged DraftKings closing lines in 2026 Weeks 1–12 and remain opt-in (`--all-markets`) until upgraded.
+- **Automated Closing Line Value (CLV) logging:** Pre-kickoff closing lines aren't automatically logged alongside placed tickets yet.
+
+### Model Change Log
+
+- **`2026-12-02` (`645b4b0`):** Added NFL Model v4 (`nfl/model_v4.py`, `nfl/features_v4.py`) with NGS, position-specific defense, weather, QB mobility, Volume × Efficiency challenger, and heteroscedastic probability calibration; fixed `free_props` pagination bug (`limit=1000`); added automated injury reallocation (`nfl/injury_adjust.py`), 2026 real DraftKings line backtest (`nfl/market_backtest.py`), and 4-gate scanner (`python3 -m nfl.scan` / `--hardrock`) defaulting to profitable markets (`receptions`, `receiving_yards`, `completions`) and pausing unmodeled spreads.
+- **`2026-11-29` (`bc55c43`):** Initial NFL v2/v3 Ridge prop models with pooled additive 2025 residuals and manual Week 12 picks (`5–5`, `-0.89u`).
