@@ -6,15 +6,15 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 
 ## Results So Far (Model / AI Straight Bets · Unit Ledger)
 
-*Last updated: December 2, 2026 (model straight bets only · tracked in units at recorded/reference odds).*
+*Last updated: December 2, 2026 (model straight bets only — parlays and extras excluded; NBA and NFL tracked separately).*
 
-| Sport | Record | Win % | Risked | Net Units | ROI | Pending |
-| :--- | :---: | ---: | ---: | ---: | ---: | :--- |
-| **NBA** | **7–3** | 70.0% | `9.75u` | **+4.28u** | **+43.9%** | `0` |
-| **NFL** | **5–5** | 50.0% | `9.00u` | **-0.89u** | -9.8% | `0` |
-| **Total (Model Straight Bets)** | **12–8** | **60.0%** | `18.75u` | **+3.39u** | **+18.1%** | `0` |
+### NBA Straight Bets
 
-### Completed Model Straight Bets (`2026-12-01` · NBA)
+| Record | Win % | Risked | Net Units | ROI | Pending |
+| :---: | ---: | ---: | ---: | ---: | :--- |
+| **7–3** | **70.0%** | `9.75u` | **+4.28u** | **+43.9%** | `0` |
+
+#### `2026-12-01` · NBA (`5–2`, `+3.37u`)
 
 | Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
@@ -26,7 +26,21 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 | `MIN @ POR` | Jrue Holiday Over 2.5 3PM | `+139` | `0.75u` | **Loss** | `-0.75u` | `1/6` 3PT, `30m` (`MIN 113–104 POR`) |
 | `TOR @ HOU` | Kevin Durant Under 1.5 3PM | `+120` | `1.00u` | **Loss** | `-1.00u` | `3/6` 3PT, `39m` (`TOR 114–119 HOU`) |
 
-### Completed Model Straight Bets (`2026-11-29` · NFL Week 12)
+#### `2026-11-28` · NBA (`2–1`, `+0.91u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `ORL @ WSH` | Tristan da Silva Over 2.5 3PM | `+100` | `1.00u` | **Win** | `+1.00u` | `6/11` 3PT (`ORL 116–91`) |
+| `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
+| `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); ~4-pt move on Powell/Giddey Out |
+
+### NFL Straight Bets
+
+| Record | Win % | Risked | Net Units | ROI | Pending |
+| :---: | ---: | ---: | ---: | ---: | :--- |
+| **5–5** | **50.0%** | `9.00u` | **-0.89u** | **-9.8%** | `0` |
+
+#### `2026-11-29` · NFL Week 12 (`5–5`, `-0.89u`)
 
 | Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
@@ -40,14 +54,6 @@ A local sports research workbench and unit bet tracker for **NBA** (port `8775`)
 | `SEA @ SF` | SEA -1.5 @ SF | `-110` | `1.00u` | **Loss** | `-1.00u` | `SF 20–17` (`-3`) |
 | `WSH @ ARI` | WSH -6.5 @ ARI | `-110` | `0.75u` | **Win** | `+0.68u` | `WSH 27–17` (`+10`) |
 | `NO @ CIN` | NO @ CIN Under 48.5 | `-110` | `0.75u` | **Win** | `+0.68u` | `28` total pts (`NO 9–19 CIN`) |
-
-### Completed Model Straight Bets (`2026-11-28` · NBA)
-
-| Game | Pick | Odds | Units | Result | Net | Actual |
-| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
-| `ORL @ WSH` | Tristan da Silva Over 2.5 3PM | `+100` | `1.00u` | **Win** | `+1.00u` | `6/11` 3PT (`ORL 116–91`) |
-| `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
-| `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); ~4-pt move on Powell/Giddey Out |
 
 ---
 
