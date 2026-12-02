@@ -62,3 +62,8 @@ Run the full slate in one command with `python3 -m nba.scan` (pulls free ESPN Co
 - **Simple NBA game baseline:** L10 raw scoring doesn't adjust for opponent strength, pace, rest/B2B, or injuries, and lacks calibrated cover probabilities (kept untouched at `4–1` so far).
 - **NBA props limited to 3PM:** Points, Rebounds, Assists, and PRA aren't modeled yet.
 - **Automated Closing Line Value (CLV) logging:** Closing lines before tipoff aren't automatically snapped and stored after scanning.
+
+### Model Change Log
+
+- **`2026-12-02` (`5ef4dc4`):** Added automated new-vs-ongoing injury reallocation + Under-trap auto-block (`nba/injury_adjust.py`), backtest-verified opponent 3PA/100 multiplier (`w=0.25`, `nba/model_v3_context.py`; blowout kept as diagnostic flag only), free ESPN Core DK 3PM props + one-command scanner (`python3 -m nba.scan` / `--hardrock`), and kept L10 game spread/total baseline untouched.
+- **`2026-11-28` (`7d079be`):** Initial 3-model NBA 3PM baseline (`opportunity_m5_a20`, `opportunity_nb10`, `v3_m150_p100_nb10`) + L10 game spread/total baseline (`+2.21` margin / `-0.25` total bias) + manual 4-gate filter.
