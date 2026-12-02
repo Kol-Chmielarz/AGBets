@@ -1,20 +1,20 @@
-# AGBets — NBA & NFL Model Bet Tracker
+# AGBets — NBA Model Bet Tracker
 
-Personal sports betting model and unit ledger for **NBA** and **NFL** built around free public data feeds (ESPN, official NBA/NFL injury reports, nflverse, Kalshi game contracts, and ESPN Core DraftKings reference lines).
+> **NFL bets** are tracked on the [`nfl-bets`](https://github.com/Kol-Chmielarz/AGBets/tree/nfl-bets) branch.
+
+Personal NBA sports betting model and unit ledger built around free public data feeds (ESPN, official NBA injury reports, Kalshi `KXNBAGAME` contracts, and ESPN Core DraftKings reference lines).
 
 ---
 
-## Results So Far (Model / AI Straight Bets · Unit Ledger)
+## NBA Straight Bets (Unit Ledger)
 
-*Last updated: December 2, 2026 (model straight bets only — parlays and extras excluded; NBA and NFL tracked separately).*
-
-### NBA Straight Bets
+*Last updated: December 2, 2026 (model straight bets only — parlays and extras excluded).*
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
 | **7–3** | **70.0%** | `9.75u` | **+4.28u** | **+43.9%** | `0` |
 
-#### `2026-12-01` · NBA (`5–2`, `+3.37u`)
+### `2026-12-01` · NBA (`5–2`, `+3.37u`)
 
 | Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
@@ -26,34 +26,13 @@ Personal sports betting model and unit ledger for **NBA** and **NFL** built arou
 | `MIN @ POR` | Jrue Holiday Over 2.5 3PM | `+139` | `0.75u` | **Loss** | `-0.75u` | `1/6` 3PT, `30m` (`MIN 113–104 POR`) |
 | `TOR @ HOU` | Kevin Durant Under 1.5 3PM | `+120` | `1.00u` | **Loss** | `-1.00u` | `3/6` 3PT, `39m` (`TOR 114–119 HOU`) |
 
-#### `2026-11-28` · NBA (`2–1`, `+0.91u`)
+### `2026-11-28` · NBA (`2–1`, `+0.91u`)
 
 | Game | Pick | Odds | Units | Result | Net | Actual |
 | :--- | :--- | ---: | ---: | :---: | ---: | :--- |
 | `ORL @ WSH` | Tristan da Silva Over 2.5 3PM | `+100` | `1.00u` | **Win** | `+1.00u` | `6/11` 3PT (`ORL 116–91`) |
 | `BKN @ CHA` | Nets–Hornets Over 212.5 | `-110` | `1.00u` | **Win** | `+0.91u` | `234` total pts (`BKN 118–116`) |
 | `IND @ CHI` | Bulls -2.5 vs Pacers | `-110` | `1.00u` | **Loss** | `-1.00u` | `CHI 108–107` (`+1`); ~4-pt move on Powell/Giddey Out |
-
-### NFL Straight Bets
-
-| Record | Win % | Risked | Net Units | ROI | Pending |
-| :---: | ---: | ---: | ---: | ---: | :--- |
-| **5–5** | **50.0%** | `9.00u` | **-0.89u** | **-9.8%** | `0` |
-
-#### `2026-11-29` · NFL Week 12 (`5–5`, `-0.89u`)
-
-| Game | Pick | Odds | Units | Result | Net | Actual |
-| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
-| `NYG @ IND` | Jonathan Taylor Under 70.5 Rush Yds | `-110` | `1.00u` | **Loss** | `-1.00u` | `21` car, `133` yds |
-| `SEA @ SF` | Christian McCaffrey Under 53.5 Rush Yds | `-110` | `1.00u` | **Loss** | `-1.00u` | `13` car, `55` yds |
-| `ATL @ MIN` | Bijan Robinson Over 77.5 Rush Yds | `-110` | `1.00u` | **Win** | `+0.91u` | `27` car, `151` yds |
-| `TEN @ JAX` | Trevor Lawrence Over 252.5 Pass Yds | `-110` | `1.00u` | **Win** | `+0.91u` | `25/31`, `258` yds |
-| `NYJ @ MIA` | Braelon Allen Over 45.5 Rush Yds | `-110` | `0.75u` | **Win** | `+0.68u` | `13` car, `54` yds |
-| `NO @ CIN` | Chase Brown Over 43.5 Rush Yds | `-110` | `0.75u` | **Loss** | `-0.75u` | `12` car, `27` yds |
-| `BAL @ HOU` | HOU -6.5 vs BAL | `-110` | `1.00u` | **Loss** | `-1.00u` | `HOU 26–23` (`+3`) |
-| `SEA @ SF` | SEA -1.5 @ SF | `-110` | `1.00u` | **Loss** | `-1.00u` | `SF 20–17` (`-3`) |
-| `WSH @ ARI` | WSH -6.5 @ ARI | `-110` | `0.75u` | **Win** | `+0.68u` | `WSH 27–17` (`+10`) |
-| `NO @ CIN` | NO @ CIN Under 48.5 | `-110` | `0.75u` | **Win** | `+0.68u` | `28` total pts (`NO 9–19 CIN`) |
 
 ---
 
@@ -68,7 +47,6 @@ Bet selection combines **(1) statistical models** that estimate probabilities an
   - **NB10 Challenger (`opportunity_nb10`):** Same expected 3PM mean, scored with a **Negative Binomial (`shape=10`)** distribution to reflect real-world shooting variance.
   - **Model v3 (`v3_m150_p100_nb10`):** Uses **EWMA minutes** (half-life 5 games), blends current-season `3PA/min` and `3P%` with the player's **prior two seasons** (`s-1` weight `1.0`, `s-2` weight `0.5`; priors `M0=150` min, `P0=100` attempts), and scores with **Negative Binomial (`shape=10`)**.
 - **NBA Game Spreads & Totals (experimental L10 baseline):** Combines each team's last-10 scoring for/against (`(Home PF + Away PA)/2` vs `(Away PF + Home PA)/2`) with frozen historical biases (`+2.21` home-court margin bias, `-0.25` total bias). Point estimates only — not calibrated cover probabilities.
-- **NFL Player Props (`nfl/model_v2.py` & `nfl/model_v3.py`):** Walk-forward Ridge regression over volume, workload, opponent defense, Vegas spread/total/implied team total, stadium roof, divisional flag, and QB continuity, with empirical residual calibration for Over/Under/Push probabilities.
 
 ### 2. How Bets Are Selected (4-Gate Filter)
 
