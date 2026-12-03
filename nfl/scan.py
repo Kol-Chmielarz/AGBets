@@ -195,6 +195,16 @@ def evaluate_nfl_prop_gates(
     if best["edgeV4"] < 0 and not best["rejectReasons"]:
         return None
 
+    warnings = list(inj_adj.get("warnings", []))
+    target_cond = v4_resp.get("target_condition")
+    last_cond = v4_resp.get("last_game_condition")
+    last_wx_w = v4_resp.get("last_game_weather_weight")
+    if last_cond == "outdoor_severe" and target_cond in ("indoor", "outdoor_clean"):
+        w_label = f"{last_wx_w:.2f}x" if last_wx_w is not None else "downweighted"
+        warnings.append(
+            f"Last game was outdoor_severe; downweighted ({w_label}) for {target_cond} matchup"
+        )
+
     return {
         "playerId": player_meta["gsis_id"],
         "espnAthleteId": player_meta.get("espn_id"),
@@ -221,8 +231,11 @@ def evaluate_nfl_prop_gates(
         "volEffMean": round(ve_mean, 2),
         "volumeMultiplier": vol_mult,
         "weatherFlags": weather_flags_list or [],
+        "targetCondition": target_cond,
+        "lastGameCondition": last_cond,
+        "lastGameWeatherWeight": last_wx_w,
         "playerStatus": inj_adj.get("playerStatus", "Healthy"),
-        "warnings": inj_adj.get("warnings", []),
+        "warnings": warnings,
         "varModel": var_model,
         "probFamily": prob_fam,
     }

@@ -10,6 +10,7 @@ import statistics
 from nfl.environment import classify_roof
 from nfl.model import game_day, num
 from nfl.model_v2 import ROOT, load_dataset, team_key
+from nfl.weather_history import classify_target_condition, load_historical_weather
 
 EXTRA_STAT_COLS = (
     "position_group",
@@ -153,14 +154,22 @@ def load_rich_nfl_data(data_dir=None, advanced_dir=None, overlay_path=None, seas
                         extra[col] = r.get(col) if col == "position_group" else num(r.get(col))
                     extra_by_key[(pid, gid)] = extra
 
+    weather_hist = load_historical_weather(data_dir.parent / "nfl-weather" / "historical_weather.json")
     for row in dataset["rows"]:
         extra = extra_by_key.get((row["player_id"], row["event_id"]), {})
         row["extra"] = extra
         row["pos_bucket"] = normalize_pos_bucket(row.get("position"), extra.get("position_group"))
+        wrec = weather_hist.get(row["event_id"])
+        row["weather_condition"] = (
+            wrec["condition"]
+            if (wrec and wrec.get("condition"))
+            else classify_target_condition(dataset["games"].get(row["event_id"]))
+        )
 
     dataset["espn_to_gsis"] = espn_to_gsis
     dataset["gsis_to_espn"] = gsis_to_espn
     dataset["ngs"] = load_ngs_data(advanced_dir, seasons=seasons)
+    dataset["weather_history"] = weather_hist
     return dataset
 
 
@@ -282,8 +291,8 @@ class QbProfileIndex:
         }
 
 
-def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
-    """Strictly pregame Vegas, roof, weather (wind/temp), and starting-QB profile features."""
+def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None, hist_weather=None):
+    """Strictly pregame Vegas, roof, weather (wind/temp/precip/severity), and starting-QB profile features."""
     if not game:
         return {
             "vegas_total": None,
@@ -295,6 +304,8 @@ def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
             "effective_wind": None,
             "high_wind": None,
             "cold_temp": None,
+            "weather_severity": None,
+            "target_condition": None,
             "qb_changed": qb_changed,
             "qb_prior_rush_ypg": None,
             "qb_prior_pass_ypg": None,
@@ -321,6 +332,11 @@ def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
 
     wind_val = num(game.get("wind"))
     temp_val = num(game.get("temp"))
+    if hist_weather and not live_weather:
+        if wind_val is None and hist_weather.get("wind_mph") is not None:
+            wind_val = num(hist_weather.get("wind_mph"))
+        if temp_val is None and hist_weather.get("temp_f") is not None:
+            temp_val = num(hist_weather.get("temp_f"))
     if live_weather:
         vals = (live_weather.get("forecast") or {}).get("values") or {}
         if vals.get("wind_speed_10m") is not None:
@@ -328,13 +344,28 @@ def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
         if vals.get("temperature_2m") is not None:
             temp_val = num(vals.get("temperature_2m"))
 
-    if is_indoor == 1.0:
+    target_condition = classify_target_condition(
+        game,
+        live_weather=live_weather,
+        hist_weather=None if live_weather else hist_weather,
+    )
+    weather_severity = (
+        1.0 if target_condition == "outdoor_severe"
+        else 0.5 if target_condition == "outdoor_moderate"
+        else 0.0
+    )
+
+    if is_indoor == 1.0 or target_condition == "indoor":
         effective_wind = 0.0
         high_wind = 0.0
         cold_temp = 0.0
     else:
         effective_wind = wind_val
-        high_wind = float(wind_val >= 15.0) if wind_val is not None else None
+        high_wind = (
+            float((wind_val is not None and wind_val >= 15.0) or target_condition == "outdoor_severe")
+            if (wind_val is not None or target_condition == "outdoor_severe")
+            else None
+        )
         cold_temp = float(temp_val <= 35.0) if temp_val is not None else None
 
     qb_id = game.get("home_qb_id") if is_home else game.get("away_qb_id")
@@ -350,6 +381,8 @@ def game_env_v4(game, team, qb_changed=None, qb_index=None, live_weather=None):
         "effective_wind": effective_wind,
         "high_wind": high_wind,
         "cold_temp": cold_temp,
+        "weather_severity": weather_severity,
+        "target_condition": target_condition,
         "qb_changed": qb_changed,
         **qb_stats,
     }

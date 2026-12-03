@@ -17,6 +17,7 @@ import statistics
 from nfl.environment import classify_roof
 from nfl.model import num
 from nfl.model_v2 import ROOT, team_key
+from nfl.weather_history import load_historical_weather
 
 OUT_DIR = ROOT / "data" / "nfl-game-v2"
 REPORT_PATH = OUT_DIR / "latest.json"
@@ -48,6 +49,7 @@ def load_game_v2_inputs(history_dir=None, advanced_dir=None, seasons=(2024, 2025
     history_dir = Path(history_dir or ROOT / "data" / "nfl-history")
     advanced_dir = Path(advanced_dir or history_dir.parent / "nfl-advanced")
 
+    weather_hist = load_historical_weather(history_dir.parent / "nfl-weather" / "historical_weather.json")
     games = []
     seen_ids = set()
     for season in seasons:
@@ -62,6 +64,13 @@ def load_game_v2_inputs(history_dir=None, advanced_dir=None, seasons=(2024, 2025
                 if not gid or gid in seen_ids:
                     continue
                 seen_ids.add(gid)
+                wrec = weather_hist.get(gid) or {}
+                wind_v = num(g.get("wind"))
+                if wind_v is None and wrec.get("wind_mph") is not None:
+                    wind_v = num(wrec.get("wind_mph"))
+                temp_v = num(g.get("temp"))
+                if temp_v is None and wrec.get("temp_f") is not None:
+                    temp_v = num(wrec.get("temp_f"))
                 games.append({
                     "game_id": gid,
                     "espn": str(g.get("espn") or ""),
@@ -80,8 +89,11 @@ def load_game_v2_inputs(history_dir=None, advanced_dir=None, seasons=(2024, 2025
                     "div_game": str(g.get("div_game") or "").strip() == "1",
                     "roof": str(g.get("roof") or "").strip().lower(),
                     "stadium": g.get("stadium") or "",
-                    "wind": num(g.get("wind")),
-                    "temp": num(g.get("temp")),
+                    "wind": wind_v,
+                    "temp": temp_v,
+                    "gust_mph": num(wrec.get("gust_mph")),
+                    "precip_in": num(wrec.get("precip_in")),
+                    "weather_condition": wrec.get("condition"),
                     "home_qb_id": str(g.get("home_qb_id") or "").strip(),
                     "away_qb_id": str(g.get("away_qb_id") or "").strip(),
                 })
@@ -139,7 +151,9 @@ def fit_nfl_team_ratings(
         a_epa_pp = num(a_off.get("epa_per_play"))
 
         days_ago = max(0, (cutoff - gday).days)
-        w = 0.5 ** (days_ago / float(half_life_days))
+        wx_cond = g.get("weather_condition")
+        wx_mult = 0.55 if wx_cond == "outdoor_severe" else 0.85 if wx_cond == "outdoor_moderate" else 1.0
+        w = (0.5 ** (days_ago / float(half_life_days))) * wx_mult
         eligible.append({
             "ht": ht,
             "at": at,
@@ -259,15 +273,23 @@ def _env_total_delta(game_meta, live_weather=None):
 
     wind = num((game_meta or {}).get("wind"))
     temp = num((game_meta or {}).get("temp"))
+    gust = num((game_meta or {}).get("gust_mph"))
+    precip = num((game_meta or {}).get("precip_in"))
     if live_weather:
         vals = (live_weather.get("forecast") or {}).get("values") or {}
         if vals.get("wind_speed_10m") is not None:
             wind = num(vals.get("wind_speed_10m"))
+        if vals.get("wind_gusts_10m") is not None:
+            gust = num(vals.get("wind_gusts_10m"))
         if vals.get("temperature_2m") is not None:
             temp = num(vals.get("temperature_2m"))
+        if vals.get("precipitation") is not None:
+            precip = (num(vals.get("precipitation")) or 0.0) * 2.5
     delta = 0.0
-    if wind is not None and wind >= 15.0:
+    if (wind is not None and wind >= 15.0) or (gust is not None and gust >= 30.0):
         delta -= 2.2
+    if precip is not None and precip >= 0.15:
+        delta -= 1.5
     if temp is not None and temp <= 32.0:
         delta -= 0.8
     return delta

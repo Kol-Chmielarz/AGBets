@@ -37,6 +37,7 @@ from nfl.model_v2 import (
     team_key,
 )
 from nfl.model_v3 import V2_FROZEN_METHODS, V2_SELECTED_BLOCKS, build_qb_history, prop_probabilities as v3_prop_probabilities
+from nfl.weather_history import condition_similarity_weight
 
 VERSION = "nfl-v4.0"
 # Note: RidgeAccumulator normalizes covariance to a correlation matrix (diag=1.0),
@@ -69,31 +70,31 @@ V4_FEATURES = {
         "anchored_base", "volume5", "snap_share5", "share5", "efficiency10",
         "ngs_ryoe_per_att", "ngs_eight_box_pct", "opp_rb_rush_yds_ratio", "opp_rb_ypc_allowed5",
         "advanced_defense_rush_epa_per_play", "vegas_team_spread", "vegas_implied_team_total",
-        "vegas_total", "qb_prior_rush_ypg", "home", "effective_wind",
+        "vegas_total", "qb_prior_rush_ypg", "home", "effective_wind", "weather_severity",
     ),
     "passing_yards": (
         "anchored_base", "volume5", "efficiency10", "ngs_cpoe", "ngs_intended_air_yards",
         "ngs_time_to_throw", "opp_pass_yds_ratio", "advanced_defense_pass_epa_per_play",
         "advanced_defense_sack_rate", "vegas_total", "vegas_team_spread",
-        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind",
+        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind", "weather_severity",
     ),
     "completions": (
         "anchored_base", "volume5", "efficiency10", "ngs_cpoe", "ngs_intended_air_yards",
         "opp_comp_ratio", "advanced_defense_pass_epa_per_play", "vegas_total",
         "vegas_team_spread", "vegas_implied_team_total", "is_indoor",
-        "effective_wind", "high_wind", "home",
+        "effective_wind", "high_wind", "weather_severity", "home",
     ),
     "receiving_yards": (
         "anchored_base", "volume5", "snap_share5", "share5", "air_yards_share5", "wopr5",
         "efficiency10", "ngs_separation", "ngs_yac_above_exp", "opp_pos_rec_yds_ratio",
         "vegas_total", "vegas_implied_team_total", "vegas_team_spread",
-        "qb_prior_pass_ypg", "qb_changed", "high_wind",
+        "qb_prior_pass_ypg", "qb_changed", "is_indoor", "high_wind", "weather_severity",
     ),
     "receptions": (
         "anchored_base", "volume5", "snap_share5", "share5", "air_yards_share5",
         "efficiency10", "ngs_separation", "ngs_cushion", "opp_pos_rec_ratio",
         "vegas_total", "vegas_implied_team_total", "vegas_team_spread",
-        "qb_prior_pass_ypg", "qb_changed", "high_wind",
+        "qb_prior_pass_ypg", "qb_changed", "is_indoor", "high_wind", "weather_severity",
     ),
 }
 
@@ -101,25 +102,25 @@ VOLUME_FEATURES = {
     "rushing_yards": (
         "anchored_volume", "snap_share5", "share5", "vegas_team_spread",
         "vegas_implied_team_total", "vegas_total", "opp_rb_rush_yds_ratio",
-        "qb_prior_rush_ypg", "home", "effective_wind",
+        "qb_prior_rush_ypg", "home", "effective_wind", "weather_severity",
     ),
     "passing_yards": (
         "anchored_volume", "vegas_total", "vegas_team_spread",
-        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind", "home",
+        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind", "weather_severity", "home",
     ),
     "completions": (
         "anchored_volume", "vegas_total", "vegas_team_spread",
-        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind", "home",
+        "vegas_implied_team_total", "is_indoor", "effective_wind", "high_wind", "weather_severity", "home",
     ),
     "receiving_yards": (
         "anchored_volume", "snap_share5", "share5", "air_yards_share5",
         "vegas_total", "vegas_implied_team_total", "vegas_team_spread",
-        "qb_prior_pass_ypg", "qb_changed", "high_wind",
+        "qb_prior_pass_ypg", "qb_changed", "is_indoor", "high_wind", "weather_severity",
     ),
     "receptions": (
         "anchored_volume", "snap_share5", "share5", "air_yards_share5",
         "vegas_total", "vegas_implied_team_total", "vegas_team_spread",
-        "qb_prior_pass_ypg", "qb_changed", "high_wind",
+        "qb_prior_pass_ypg", "qb_changed", "is_indoor", "high_wind", "weather_severity",
     ),
 }
 
@@ -141,40 +142,58 @@ def _clip(value, low, high):
     return max(low, min(high, value))
 
 
-def _ewma(values, half_life=5.0):
+def _weighted_mean(values, weights):
+    pairs = [(v, max(1e-6, float(w))) for v, w in zip(values, weights) if v is not None]
+    if not pairs:
+        return None
+    total_w = sum(w for _, w in pairs)
+    return sum(v * w for v, w in pairs) / total_w if total_w > 0 else None
+
+
+def _ewma(values, half_life=5.0, weights_mult=None):
     if not values:
         return None
     n = len(values)
-    weights = [0.5 ** ((n - 1 - i) / half_life) for i in range(n)]
-    return sum(w * v for w, v in zip(weights, values)) / sum(weights)
+    mults = weights_mult if weights_mult is not None else [1.0] * n
+    weights = [(0.5 ** ((n - 1 - i) / half_life)) * max(1e-6, float(mults[i])) for i in range(n)]
+    total_w = sum(weights)
+    return sum(w * v for w, v in zip(weights, values)) / total_w if total_w > 0 else None
 
 
-def anchored_prior(history, stat_key, target_season, k0=4.0):
-    """Smooth multi-window + prior-season shrinkage anchor to avoid single-game overreaction."""
-    all_vals = [num(r.get("stats", {}).get(stat_key)) for r in history]
-    all_vals = [v for v in all_vals if v is not None]
-    if not all_vals:
+def anchored_prior(history, stat_key, target_season, k0=4.0, target_condition=None, market=None):
+    """Smooth multi-window + prior-season shrinkage anchor weighted by dome/weather condition similarity."""
+    all_items = []
+    cur_items = []
+    prev_items = []
+    t_season = int(target_season)
+    for r in history:
+        val = num(r.get("stats", {}).get(stat_key))
+        if val is None:
+            continue
+        cw = (
+            condition_similarity_weight(r.get("weather_condition"), target_condition, market)
+            if target_condition
+            else 1.0
+        )
+        all_items.append((val, cw))
+        s = int(r.get("season", 0))
+        if s == t_season:
+            cur_items.append((val, cw))
+        elif s == t_season - 1:
+            prev_items.append((val, cw))
+
+    if not all_items:
         return None
-    cur_vals = [
-        num(r.get("stats", {}).get(stat_key))
-        for r in history
-        if int(r.get("season", 0)) == int(target_season)
-    ]
-    cur_vals = [v for v in cur_vals if v is not None]
-    prev_vals = [
-        num(r.get("stats", {}).get(stat_key))
-        for r in history
-        if int(r.get("season", 0)) == int(target_season) - 1
-    ]
-    prev_vals = [v for v in prev_vals if v is not None]
 
-    ew5 = _ewma(all_vals[-12:], half_life=5.0)
-    l10 = _mean(all_vals[-10:])
+    tail12 = all_items[-12:]
+    tail10 = all_items[-10:]
+    ew5 = _ewma([v for v, _ in tail12], half_life=5.0, weights_mult=[w for _, w in tail12])
+    l10 = _weighted_mean([v for v, _ in tail10], [w for _, w in tail10])
     recent_blend = 0.60 * ew5 + 0.40 * l10
 
-    if len(prev_vals) >= 3:
-        prev_mean = _mean(prev_vals)
-        n_cur = len(cur_vals)
+    if len(prev_items) >= 3:
+        prev_mean = _weighted_mean([v for v, _ in prev_items], [w for _, w in prev_items])
+        n_cur = sum(w for _, w in cur_items)
         w_cur = n_cur / (n_cur + k0)
         return w_cur * recent_blend + (1.0 - w_cur) * prev_mean
     return recent_blend
@@ -331,6 +350,7 @@ def augment_examples_v4(examples, dataset):
     for pid in rows_by_player:
         rows_by_player[pid].sort(key=lambda r: r["date"])
 
+    weather_hist = dataset.get("weather_history") or {}
     for ex in examples:
         market = ex["market"]
         pid = ex["player_id"]
@@ -345,32 +365,54 @@ def augment_examples_v4(examples, dataset):
         prior_rows = [r for r in rows_by_player[pid] if game_day(r["date"]) < cutoff]
         pos_bucket = prior_rows[-1].get("pos_bucket") if prior_rows else normalize_pos_bucket(ex.get("meta", {}).get("position"))
 
-        anc_base = anchored_prior(prior_rows, market, season)
+        env_feats = game_env_v4(
+            dataset["games"].get(gid),
+            team,
+            qb_changed_map.get((gid, team)),
+            qb_idx,
+            hist_weather=weather_hist.get(gid),
+        )
+        target_cond = env_feats.get("target_condition")
+
+        anc_base = anchored_prior(prior_rows, market, season, target_condition=target_cond, market=market)
         if anc_base is None:
             anc_base = ex["features"]["base"]
-        anc_vol = anchored_prior(prior_rows, role, season)
+        anc_vol = anchored_prior(prior_rows, role, season, target_condition=target_cond, market=market)
         if anc_vol is None:
             anc_vol = ex["features"].get("volume5") or 0.0
 
-        recent5_extra = [r.get("extra") or {} for r in prior_rows[-5:]]
-        air_yards_share5 = _mean([e.get("air_yards_share") for e in recent5_extra])
-        wopr5 = _mean([e.get("wopr") for e in recent5_extra])
+        recent5 = prior_rows[-5:]
+        cws5 = [
+            condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+            for r in recent5
+        ]
+        recent5_extra = [r.get("extra") or {} for r in recent5]
+        cond_vol5 = _weighted_mean([num(r.get("stats", {}).get(role)) for r in recent5], cws5)
+        air_yards_share5 = _weighted_mean([e.get("air_yards_share") for e in recent5_extra], cws5)
+        wopr5 = _weighted_mean([e.get("wopr") for e in recent5_extra], cws5)
 
-        # Shrunk efficiency for Volume x Efficiency challenger
+        # Condition-weighted shrunk efficiency for Volume x Efficiency challenger
+        recent10 = prior_rows[-10:]
+        cws10 = [
+            condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+            for r in recent10
+        ]
         prior_eff, k_eff = EFF_PRIOR[market]
-        sum_stat = sum((num(r.get("stats", {}).get(market)) or 0.0) for r in prior_rows[-10:])
-        sum_vol = sum((num(r.get("stats", {}).get(role)) or 0.0) for r in prior_rows[-10:])
+        sum_stat = sum(((num(r.get("stats", {}).get(market)) or 0.0) * cw) for r, cw in zip(recent10, cws10))
+        sum_vol = sum(((num(r.get("stats", {}).get(role)) or 0.0) * cw) for r, cw in zip(recent10, cws10))
         shrunk_eff = (sum_stat + k_eff * prior_eff) / (sum_vol + k_eff) if (sum_vol + k_eff) > 0 else prior_eff
+        cond_eff10 = (sum_stat / sum_vol) if sum_vol > 0 else ex["features"].get("efficiency10")
 
         ngs_kind = "rushing" if market == "rushing_yards" else "passing" if market in ("passing_yards", "completions") else "receiving"
         ngs_feats = ngs_features_before(ngs, ngs_kind, pid, season, week)
         def_feats = pos_def.features_before(opp, pos_bucket, cutoff)
-        env_feats = game_env_v4(dataset["games"].get(gid), team, qb_changed_map.get((gid, team)), qb_idx)
 
         ex["pos_bucket"] = pos_bucket
         ex["shrunk_eff"] = shrunk_eff
         ex["features"] = {
             **ex["features"],
+            "volume5": cond_vol5 if cond_vol5 is not None else ex["features"].get("volume5"),
+            "efficiency10": cond_eff10,
             "anchored_base": anc_base,
             "anchored_volume": anc_vol,
             "air_yards_share5": air_yards_share5,
@@ -684,18 +726,6 @@ def forecast_v4(
     role = SPECS[market]["role_stat"]
     pos_bucket = prior_rows[-1].get("pos_bucket") if prior_rows else normalize_pos_bucket(meta.get("position"))
 
-    anc_base = anchored_prior(prior_rows, market, season)
-    if anc_base is None:
-        anc_base = features["base"]
-    anc_vol = anchored_prior(prior_rows, role, season)
-    if anc_vol is None:
-        anc_vol = features.get("volume5") or 0.0
-    recent5_extra = [r.get("extra") or {} for r in prior_rows[-5:]]
-    prior_eff, k_eff = EFF_PRIOR[market]
-    sum_stat = sum((num(r.get("stats", {}).get(market)) or 0.0) for r in prior_rows[-10:])
-    sum_vol = sum((num(r.get("stats", {}).get(role)) or 0.0) for r in prior_rows[-10:])
-    shrunk_eff = (sum_stat + k_eff * prior_eff) / (sum_vol + k_eff) if (sum_vol + k_eff) > 0 else prior_eff
-
     if pos_def is None:
         pos_def = PositionDefenseIndex(dataset["rows"])
     if qb_idx is None:
@@ -703,16 +733,54 @@ def forecast_v4(
     if qb_changed_map is None:
         qb_changed_map = build_qb_history(dataset["games"])
 
+    weather_hist = dataset.get("weather_history") or {}
+    env_feats = game_env_v4(
+        game,
+        team,
+        qb_changed_map.get((game["game_id"], team)),
+        qb_idx,
+        live_weather=live_weather,
+        hist_weather=weather_hist.get(game["game_id"]),
+    )
+    target_cond = env_feats.get("target_condition")
+
+    anc_base = anchored_prior(prior_rows, market, season, target_condition=target_cond, market=market)
+    if anc_base is None:
+        anc_base = features["base"]
+    anc_vol = anchored_prior(prior_rows, role, season, target_condition=target_cond, market=market)
+    if anc_vol is None:
+        anc_vol = features.get("volume5") or 0.0
+
+    recent5 = prior_rows[-5:]
+    cws5 = [
+        condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+        for r in recent5
+    ]
+    recent5_extra = [r.get("extra") or {} for r in recent5]
+    cond_vol5 = _weighted_mean([num(r.get("stats", {}).get(role)) for r in recent5], cws5)
+
+    recent10 = prior_rows[-10:]
+    cws10 = [
+        condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+        for r in recent10
+    ]
+    prior_eff, k_eff = EFF_PRIOR[market]
+    sum_stat = sum(((num(r.get("stats", {}).get(market)) or 0.0) * cw) for r, cw in zip(recent10, cws10))
+    sum_vol = sum(((num(r.get("stats", {}).get(role)) or 0.0) * cw) for r, cw in zip(recent10, cws10))
+    shrunk_eff = (sum_stat + k_eff * prior_eff) / (sum_vol + k_eff) if (sum_vol + k_eff) > 0 else prior_eff
+    cond_eff10 = (sum_stat / sum_vol) if sum_vol > 0 else features.get("efficiency10")
+
     ngs_kind = "rushing" if market == "rushing_yards" else "passing" if market in ("passing_yards", "completions") else "receiving"
     ngs_feats = ngs_features_before(dataset.get("ngs") or {}, ngs_kind, player_id, season, week)
     def_feats = pos_def.features_before(opponent, pos_bucket, cutoff)
-    env_feats = game_env_v4(game, team, qb_changed_map.get((game["game_id"], team)), qb_idx, live_weather=live_weather)
 
     features.update({
+        "volume5": cond_vol5 if cond_vol5 is not None else features.get("volume5"),
+        "efficiency10": cond_eff10,
         "anchored_base": anc_base,
         "anchored_volume": anc_vol,
-        "air_yards_share5": _mean([e.get("air_yards_share") for e in recent5_extra]),
-        "wopr5": _mean([e.get("wopr") for e in recent5_extra]),
+        "air_yards_share5": _weighted_mean([e.get("air_yards_share") for e in recent5_extra], cws5),
+        "wopr5": _weighted_mean([e.get("wopr") for e in recent5_extra], cws5),
         **ngs_feats,
         **def_feats,
         **env_feats,
@@ -732,6 +800,13 @@ def forecast_v4(
     else:
         mean_est = pred_ridge
 
+    last_cond = prior_rows[-1].get("weather_condition") if prior_rows else None
+    last_wx_w = (
+        round(condition_similarity_weight(last_cond, target_cond, market), 2)
+        if (last_cond and target_cond)
+        else 1.0
+    )
+
     resp.update({
         "available": True,
         "method": method,
@@ -743,6 +818,9 @@ def forecast_v4(
         "shrunk_efficiency": round(shrunk_eff, 4),
         "anchored_base": round(anc_base, 3),
         "pos_bucket": pos_bucket,
+        "target_condition": target_cond,
+        "last_game_condition": last_cond,
+        "last_game_weather_weight": last_wx_w,
         "env_features": env_feats,
         "variance_model": cfg["variance_model"],
     })

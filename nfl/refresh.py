@@ -17,6 +17,7 @@ from nfl.providers import NFLProvider
 from nfl.opportunities import OpportunityStore
 from nfl.reconcile import reconcile
 from nfl.storage import Cache
+from nfl.weather_history import refresh_historical_weather
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -117,6 +118,15 @@ def refresh_sources(data=None, dry_run=False):
         for game_id, entry in context.get("entries", {}).items():
             if not entry.get("verified_pre_start"):
                 result["errors"].append({"source": "pregame_context", "game_id": game_id, "error": entry.get("error") or "Pregame status, kickoff or teams could not be verified"})
+    _, hist_wx = safe(
+        "historical_weather",
+        lambda: refresh_historical_weather(history.path, data / "nfl-weather" / "historical_weather.json", seasons=seasons),
+    )
+    result["historical_weather"] = {
+        k: hist_wx.get(k) for k in ("games_cached", "newly_fetched", "errors", "error") if k in hist_wx
+    }
+    if hist_wx.get("error"):
+        result["errors"].append({"source": "historical_weather", "error": hist_wx["error"]})
     result["finished_at"] = datetime.now(timezone.utc).isoformat()
     result["notice"] = "Free-source refresh only. Frozen model choices are not tuned or promoted by this job."
     state_path.parent.mkdir(parents=True, exist_ok=True)
