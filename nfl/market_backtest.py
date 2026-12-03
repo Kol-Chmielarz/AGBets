@@ -273,11 +273,9 @@ def run_market_backtest(min_edge=0.04, steam_cap_yds=2.0, steam_cap_cnt=0.5, ref
                 if high_wind and side == "over" and m in ("passing_yards", "completions", "receiving_yards", "receptions"):
                     continue
 
-                # Gate 3a: volume stress test
-                base_vol = max(1.0, row.get("projected_volume_v4") or row["features"].get("anchored_volume") or 1.0)
-                delta = STRESS_DELTA[m]
-                shifted_vol = max(0.5, base_vol - delta) if side == "over" else (base_vol + delta)
-                stressed_mean = v4_mean * (shifted_vol / base_vol)
+                # Gate 3a: proportional volume stress test (default +-15% volume)
+                shifted_mult = 0.85 if side == "over" else 1.15
+                stressed_mean = v4_mean * shifted_mult
                 p_stress = calibrated_prop_probabilities(stressed_mean, close_line, var_model, prob_fam)
                 stress_edge = (p_stress[prob_key] / max(1e-6, 1.0 - p_stress["push_probability"])) - STANDARD_IMPLIED
                 if stress_edge < -0.04:

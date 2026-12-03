@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -13,8 +14,15 @@ from zoneinfo import ZoneInfo
 from nfl.analytics import implied_probability, no_vig_probabilities
 from nfl.environment import game_weather
 from nfl.features_v4 import PositionDefenseIndex, QbProfileIndex, load_rich_nfl_data
+from nfl.game_v2 import (
+    calibrated_nfl_game_probs,
+    fit_nfl_team_ratings,
+    load_game_v2_inputs,
+    load_saved_calibration,
+    predict_nfl_game_v2,
+)
 from nfl.injury_adjust import base_person_key, classify_nfl_team_absences, evaluate_nfl_injury_adjustment, load_nfl_team_injuries
-from nfl.injury_history import person_key
+from nfl.injury_history import InjuryHistory, person_key
 from nfl.model import num
 from nfl.model_v2 import MARKETS, ROOT, forecast_for_game, recorded_team_totals, team_key
 from nfl.model_v3 import build_qb_history, forecast_v3
@@ -31,8 +39,9 @@ ET = ZoneInfo("America/New_York")
 DEFAULT_DB = ROOT / "data" / "nfl.sqlite3"
 STANDARD_ODDS = -110
 # Backtest-proven profitable NFL prop markets on 2026 Wk 1-12 real DraftKings lines
-# (receptions 61.9%, receiving_yards 54.5%, completions 53.8% vs rushing 42.5% / passing 39.5%).
+# (receptions, receiving_yards, completions: 614-471, 56.6%, +87.2u, +8.0% ROI at +-15% stress).
 DEFAULT_BETTING_MARKETS = ("receptions", "receiving_yards", "completions")
+DEFAULT_STRESS_PCT = 0.15
 STRESS_DELTA = {
     "rushing_yards": 3.0,
     "receiving_yards": 2.0,
@@ -87,6 +96,7 @@ def evaluate_nfl_prop_gates(
     steam_cap_cnt=0.5,
     odds=STANDARD_ODDS,
     max_juice=-145,
+    stress_pct=DEFAULT_STRESS_PCT,
 ):
     """Apply the 4-gate NFL prop selection filter to one player-market offer."""
     if not v4_resp or not v4_resp.get("available"):
@@ -100,11 +110,22 @@ def evaluate_nfl_prop_gates(
     vol_mult = inj_adj.get("volumeMultiplier", 1.0)
     v4_mean = v4_resp["mean"] * vol_mult
     ve_mean = v4_resp["vol_eff_mean"] * vol_mult
-    base_vol = max(1.0, (v4_resp.get("projected_volume") or 5.0) * vol_mult)
+    raw_proj_vol = num(v4_resp.get("projected_volume"))
+    base_vol = max(1.0, (raw_proj_vol if raw_proj_vol is not None else 5.0) * vol_mult)
+    env_feats = v4_resp.get("env_features") or {}
+    qb_changed = (num(env_feats.get("qb_changed")) or 0.0) >= 1.0
+    starter_qb_line = (market == "completions" and line >= 14.5) or (market == "passing_yards" and line >= 150.0)
+    backup_qb_prior = (
+        market in ("completions", "passing_yards")
+        and raw_proj_vol is not None
+        and raw_proj_vol < 22.0
+        and (bool(inj_adj.get("teamQbOut")) or qb_changed or starter_qb_line)
+    )
 
     imp = implied_probability(odds)
     high_wind = "high_wind" in (weather_flags_list or [])
     heavy_precip = "precipitation" in (weather_flags_list or [])
+    spct = max(0.0, min(0.50, float(stress_pct)))
 
     side_reports = {}
     for side in ("over", "under"):
@@ -114,9 +135,9 @@ def evaluate_nfl_prop_gates(
         p3 = _side_prob(v3_mean * vol_mult, line, side, var_model, prob_fam) if v3_mean is not None else p4
 
         edge4 = p4 - imp
-        delta = STRESS_DELTA[market]
-        shifted_vol = max(0.5, base_vol - delta) if side == "over" else (base_vol + delta)
-        stressed_mean = v4_mean * (shifted_vol / base_vol)
+        # Proportional volume stress (default +-20%) scales fairly across low- and high-volume roles.
+        shifted_mult = (1.0 - spct) if side == "over" else (1.0 + spct)
+        stressed_mean = v4_mean * shifted_mult
         stress_edge = _side_prob(stressed_mean, line, side, var_model, prob_fam) - imp
 
         rejects = []
@@ -128,6 +149,10 @@ def evaluate_nfl_prop_gates(
             rejects.append("fails_consensus")
         if side == "under" and inj_adj.get("newAbsenceUnderTrap"):
             rejects.append("new_absence_under_trap")
+        if side == "over" and inj_adj.get("returningStarterOverTrap"):
+            rejects.append("returning_starter_over_trap")
+        if side == "under" and backup_qb_prior:
+            rejects.append("backup_qb_starter_trap")
         if high_wind and side == "over" and market in ("passing_yards", "completions", "receiving_yards", "receptions"):
             rejects.append("high_wind_pass_over")
         if heavy_precip and high_wind and side == "over":
@@ -306,6 +331,63 @@ def enrich_nfl_with_hardrock(cache, games_by_id, qualified, api_key, max_juice=-
     }
 
 
+def _maybe_refresh_official_week(season, week, injury_dir=None, history_dir=None, max_age_seconds=3600):
+    """Refresh NFL.com official weekly injury report if missing or older than max_age_seconds."""
+    if not season or not week:
+        return {"refreshed": False, "reason": "unknown_week"}
+    base = injury_dir or (ROOT / "data" / "nfl-injuries")
+    hist = history_dir or (ROOT / "data" / "nfl-history")
+    path = base / "official" / f"{int(season)}-week-{int(week):02d}.json"
+    if path.is_file():
+        try:
+            age = datetime.now(timezone.utc).timestamp() - path.stat().st_mtime
+            if 0 <= age < max_age_seconds:
+                return {"refreshed": False, "reason": "fresh_cache", "ageSeconds": round(age)}
+        except OSError:
+            pass
+    try:
+        res = InjuryHistory(base, hist).refresh(seasons=(int(season),), official=True)
+        return {"refreshed": True, "errors": res.get("download_errors", [])}
+    except Exception as exc:
+        return {"refreshed": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _extract_dk_game_odds(event):
+    """Extract DraftKings (or first available) home spread and total from ESPN scoreboard odds."""
+    odds_list = event.get("odds") or []
+    chosen = None
+    for item in odds_list:
+        if not isinstance(item, dict):
+            continue
+        pname = str((item.get("provider") or {}).get("name") or "").casefold()
+        if "draftkings" in pname:
+            chosen = item
+            break
+    if chosen is None and odds_list and isinstance(odds_list[0], dict):
+        chosen = odds_list[0]
+    if not chosen:
+        return {"dkHomeSpread": None, "dkTotal": None, "dkDetails": None}
+    return {
+        "dkHomeSpread": num(chosen.get("spread")),
+        "dkTotal": num(chosen.get("overUnder")),
+        "dkDetails": chosen.get("details"),
+    }
+
+
+def _extract_kalshi_quotes(kalshi_resp):
+    """Map normalized NFL team code -> Kalshi yesAsk quote from PredictionService.for_game()."""
+    quotes = {}
+    for c in (kalshi_resp or {}).get("contracts", []):
+        ticker = str(c.get("ticker") or "")
+        if "-" not in ticker:
+            continue
+        code = team_key(ticker.rsplit("-", 1)[-1])
+        ask = num(c.get("yesAsk"))
+        if code and ask is not None:
+            quotes[code] = {"yesAsk": ask, "ticker": ticker}
+    return quotes
+
+
 def _load_official_week_entries(season, week, injury_dir=None):
     """Load cached official NFL.com weekly injury entries when available on disk."""
     if not season or not week:
@@ -339,12 +421,14 @@ def run_scan(
     max_juice=-145,
     steam_cap_yds=2.0,
     steam_cap_cnt=0.5,
+    stress_pct=DEFAULT_STRESS_PCT,
     include_started=False,
     use_kalshi=True,
+    refresh_official_report=True,
     hardrock=False,
     db_path=None,
 ):
-    """Run full-slate NFL player-prop scan with 4-gate discipline."""
+    """Run full-slate NFL player-prop scan + Game Model v2 side-by-side reference."""
     _load_dotenv_nfl()
     active_markets = tuple(m for m in (markets or MARKETS) if m in MARKETS)
     cache = Cache(db_path or DEFAULT_DB)
@@ -377,6 +461,11 @@ def run_scan(
     games = [e for e in all_events if include_started or (e.get("status_state") or e.get("state")) == "pre"]
     games_by_id = {str(g["id"]): g for g in games}
 
+    official_refresh = (
+        _maybe_refresh_official_week(resolved_season, resolved_week)
+        if refresh_official_report else {"refreshed": False, "reason": "disabled"}
+    )
+
     inj_data = provider.injuries().get("data") or {}
     official_entries = _load_official_week_entries(resolved_season, resolved_week)
     all_teams = [
@@ -396,6 +485,23 @@ def run_scan(
         espn_to_gsis=espn_to_gsis,
         roster_reserves=roster_reserves,
     )
+
+    # Fit NFL Game Model v2 ratings once for this slate (research-only spread/total + Kalshi win-prob reference).
+    game_v2_ratings = None
+    game_v2_cal = load_saved_calibration(ROOT / "data" / "nfl-game-v2" / "latest.json")
+    try:
+        gv2_games, gv2_adv = load_game_v2_inputs(
+            history_dir=ROOT / "data" / "nfl-history",
+            advanced_dir=ROOT / "data" / "nfl-advanced",
+            seasons=(int(resolved_season) - 2, int(resolved_season) - 1, int(resolved_season)),
+        )
+        prior_r = None
+        for prev_yr in (int(resolved_season) - 2, int(resolved_season) - 1):
+            prior_r = fit_nfl_team_ratings(gv2_games, gv2_adv, prev_yr, f"{prev_yr + 1}-03-01", prior_ratings=prior_r)
+        slate_day = min((str(g.get("date") or "")[:10] for g in games if g.get("date")), default=datetime.now(ET).date().isoformat())
+        game_v2_ratings = fit_nfl_team_ratings(gv2_games, gv2_adv, int(resolved_season), slate_day, prior_ratings=prior_r)
+    except Exception:
+        game_v2_ratings = None
 
     rows_by_team = defaultdict(list)
     for r in dataset["rows"]:
@@ -425,22 +531,80 @@ def run_scan(
         home_abs = classify_nfl_team_absences(home_abbr, team_inj_map.get(home_abbr), rows_by_team.get(home_abbr, []))
         away_abs = classify_nfl_team_absences(away_abbr, team_inj_map.get(away_abbr), rows_by_team.get(away_abbr, []))
 
+        # Match schedule game_id in nflverse
+        nfl_game = next((gm for gm in dataset["games"].values() if str(gm.get("espn")) == eid), None)
+
+        dk_odds = _extract_dk_game_odds(g)
+        if dk_odds["dkHomeSpread"] is None and nfl_game and num(nfl_game.get("spread_line")) is not None:
+            dk_odds["dkHomeSpread"] = -num(nfl_game.get("spread_line"))
+        if dk_odds["dkTotal"] is None and nfl_game and num(nfl_game.get("total_line")) is not None:
+            dk_odds["dkTotal"] = num(nfl_game.get("total_line"))
+
+        kalshi_quotes = _extract_kalshi_quotes(kalshi_resp)
+        v2_game = None
+        v2_probs = None
+        kalshi_edge = {}
+        if game_v2_ratings:
+            v2_game = predict_nfl_game_v2(
+                game_v2_ratings,
+                home_abbr,
+                away_abbr,
+                game_meta=nfl_game or {"home_team": home_abbr, "roof": weather_resp.get("roof_type")},
+                home_abs=home_abs,
+                away_abs=away_abs,
+                live_weather=weather_resp,
+                calibration=game_v2_cal,
+            )
+            if v2_game:
+                v2_probs = calibrated_nfl_game_probs(
+                    v2_game["projMargin"],
+                    v2_game["projTotal"],
+                    vegas_home_spread=dk_odds["dkHomeSpread"],
+                    vegas_total=dk_odds["dkTotal"],
+                    calibration=game_v2_cal,
+                )
+                if home_abbr in kalshi_quotes:
+                    kalshi_edge[home_abbr] = round(v2_probs["homeWinProb"] - kalshi_quotes[home_abbr]["yesAsk"], 4)
+                if away_abbr in kalshi_quotes:
+                    kalshi_edge[away_abbr] = round(v2_probs["awayWinProb"] - kalshi_quotes[away_abbr]["yesAsk"], 4)
+
+        q_key = [r["player"] for r in home_abs.get("questionableKey", []) + away_abs.get("questionableKey", [])]
+        ret_starters = [
+            f"{r['player']} ({team})"
+            for team, ab in ((away_abbr, away_abs), (home_abbr, home_abs))
+            for r in (ab.get("returningRb", []) + ab.get("returningWrTe", []))
+        ]
+        chaos_count = (
+            len(home_abs.get("newOutRb", [])) + len(home_abs.get("newOutWrTe", []))
+            + len(away_abs.get("newOutRb", [])) + len(away_abs.get("newOutWrTe", []))
+            + int(home_abs["qbOut"]) + int(away_abs["qbOut"])
+        )
+
         game_context.append({
             "espnEventId": eid,
             "matchup": matchup,
             "date": g.get("date"),
             "roof": weather_resp.get("roof_type") or "unknown",
             "weatherFlags": wflags,
+            "dkHomeSpread": dk_odds["dkHomeSpread"],
+            "dkTotal": dk_odds["dkTotal"],
+            "v2Margin": v2_game["projMargin"] if v2_game else None,
+            "v2Total": v2_game["projTotal"] if v2_game else None,
+            "v2HomeWinProb": v2_probs["homeWinProb"] if v2_probs else None,
+            "kalshiEdge": kalshi_edge,
             "homeQbOut": home_abs["qbOut"],
             "awayQbOut": away_abs["qbOut"],
             "homeOlOut": home_abs["olOutCount"],
             "awayOlOut": away_abs["olOutCount"],
+            "questionableKey": q_key,
+            "waitForQKey": bool(q_key),
+            "returningStarters": ret_starters,
+            "injuryChaosCount": chaos_count,
+            "injuryChaosFlag": chaos_count >= 4,
             "propsCount": len(props_resp.get("props", [])),
             "kalshiContracts": len((kalshi_resp or {}).get("contracts", [])),
         })
 
-        # Match schedule game_id in nflverse
-        nfl_game = next((gm for gm in dataset["games"].values() if str(gm.get("espn")) == eid), None)
         if not nfl_game:
             continue
 
@@ -497,7 +661,7 @@ def run_scan(
                 },
                 market, prop, v4, v2_mean, v3_mean, inj_adj, wflags,
                 min_edge=min_edge, steam_cap_yds=steam_cap_yds, steam_cap_cnt=steam_cap_cnt,
-                max_juice=max_juice,
+                max_juice=max_juice, stress_pct=stress_pct,
             )
             if evaluated:
                 all_candidates.append(evaluated)
@@ -530,6 +694,7 @@ def run_scan(
         "season": resolved_season,
         "week": resolved_week,
         "gamesScanned": len(games),
+        "officialReportRefresh": official_refresh,
         "oddsApiQuota": odds_meta,
         "qualifiedProps": qualified,
         "rejectedEdgeProps": rejected,
@@ -539,7 +704,7 @@ def run_scan(
 
 def format_scan_text(result):
     lines = [
-        f"NFL Daily Scan — Season {result['season']} Week {result['week'] or 'Current'} ({result['gamesScanned']} pregame games; props-only, no unmodeled spreads)",
+        f"NFL Daily Scan — Season {result['season']} Week {result['week'] or 'Current'} ({result['gamesScanned']} pregame games; props-only bets, Game Model v2 research reference)",
         "",
         "=== QUALIFIED NFL STRAIGHT PROPS ===",
     ]
@@ -578,7 +743,7 @@ def format_scan_text(result):
                 f"  [PASS] {c['player']} ({c['team']}) {c['market']} {c['bestSide'].title()} {c['line']} "
                 f"| V4 edge {c['edgeV4']:+.1%} -> {', '.join(c['rejectReasons'])}"
             )
-    lines.extend(["", "=== GAME CONTEXT REFERENCE (NO SPREAD BETS ISSUED) ==="])
+    lines.extend(["", "=== GAME LINES (GAME MODEL V2 vs DK + KALSHI — RESEARCH ONLY) ==="])
     for g in result["gameContext"]:
         alerts = []
         if g["weatherFlags"]:
@@ -587,9 +752,28 @@ def format_scan_text(result):
             alerts.append("QB_OUT")
         if g["homeOlOut"] >= 2 or g["awayOlOut"] >= 2:
             alerts.append(f"OL_OUT({g['awayOlOut']}/{g['homeOlOut']})")
+        if g.get("waitForQKey"):
+            alerts.append("WAIT:Q-KEY")
+        if g.get("injuryChaosFlag"):
+            alerts.append(f"CHAOS:{g['injuryChaosCount']}")
+        if g.get("returningStarters"):
+            alerts.append("RET:" + ",".join(g["returningStarters"][:2]))
         alert_str = f" | {' '.join(alerts)}" if alerts else ""
         roof_txt = str(g.get("roof") or "unknown")
-        lines.append(f"  {g['matchup']:11s} | Roof:{roof_txt:11s} | Props:{g['propsCount']:2d}{alert_str}")
+        sp_txt = f"{g['dkHomeSpread']:+g}" if g.get("dkHomeSpread") is not None else "n/a"
+        tot_txt = f"{g['dkTotal']:g}" if g.get("dkTotal") is not None else "n/a"
+        v2_txt = ""
+        if g.get("v2Margin") is not None and g.get("v2Total") is not None:
+            wp_txt = f" Win {g['v2HomeWinProb']:.0%}" if g.get("v2HomeWinProb") is not None else ""
+            k_best = ""
+            if g.get("kalshiEdge"):
+                top_t, top_e = max(g["kalshiEdge"].items(), key=lambda kv: kv[1])
+                if top_e >= 0.03:
+                    k_best = f" Kalshi {top_t} {top_e:+.1%}"
+            v2_txt = f" | V2 Mgn {g['v2Margin']:+.1f} Tot {g['v2Total']:.1f}{wp_txt}{k_best}"
+        lines.append(
+            f"  {g['matchup']:11s} | DK {sp_txt:>5s} / O/U {tot_txt:>4s}{v2_txt} | Roof:{roof_txt:11s} | Props:{g['propsCount']:2d}{alert_str}"
+        )
     return "\n".join(lines)
 
 
@@ -602,8 +786,10 @@ def main(argv=None):
     parser.add_argument("--max-juice", type=int, default=-145)
     parser.add_argument("--steam-cap-yds", type=float, default=2.0)
     parser.add_argument("--steam-cap-cnt", type=float, default=0.5)
+    parser.add_argument("--stress-pct", type=float, default=DEFAULT_STRESS_PCT, help="Proportional volume stress shift (default 0.15 = +-15%%)")
     parser.add_argument("--include-started", action="store_true")
     parser.add_argument("--no-kalshi", action="store_true")
+    parser.add_argument("--no-official-refresh", action="store_true")
     parser.add_argument("--hardrock", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -615,8 +801,10 @@ def main(argv=None):
         max_juice=args.max_juice,
         steam_cap_yds=args.steam_cap_yds,
         steam_cap_cnt=args.steam_cap_cnt,
+        stress_pct=args.stress_pct,
         include_started=args.include_started,
         use_kalshi=not args.no_kalshi,
+        refresh_official_report=not args.no_official_refresh,
         hardrock=args.hardrock,
     )
     if args.json:

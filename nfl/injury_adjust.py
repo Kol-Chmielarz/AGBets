@@ -204,24 +204,54 @@ def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None
 
 
 def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
-    """Classify each Out/Doubtful teammate as new vs ongoing using the team's last 4 completed games."""
+    """Classify Out/Doubtful teammates (new vs ongoing), Questionable key players, and returning starters."""
     t = _resolve_team(team)
-    recent_dates = sorted({str(r.get("date") or "") for r in (team_recent_player_rows or []) if r.get("date")}, reverse=True)[:4]
+    all_dates = sorted({str(r.get("date") or "") for r in (team_recent_player_rows or []) if r.get("date")}, reverse=True)
+    recent_dates = all_dates[:4]
     last_date = recent_dates[0] if recent_dates else None
     recent_date_set = set(recent_dates)
 
     profiles = {}
     profiles_by_id = {}
     base_candidates = defaultdict(list)
+    season_profiles = {}
     for r in team_recent_player_rows or []:
         day = str(r.get("date") or "")
-        if day not in recent_date_set:
-            continue
         name = r.get("name") or r.get("player_name") or ""
         pk = person_key(name)
         pid = str(r.get("player_id") or "")
         key = pk or pid
         if not key:
+            continue
+        st = r.get("stats") or {}
+        usage = r.get("usage") or {}
+        car = num(st.get("rushing_attempts"))
+        tgt = num(st.get("targets"))
+        att = num(st.get("passing_attempts"))
+        spct = num(usage.get("offense_pct"))
+        active_row = (car or 0) > 0 or (tgt or 0) > 0 or (spct or 0) > 0 or (att or 0) > 0
+
+        if active_row:
+            sp = season_profiles.setdefault(key, {
+                "playerId": pid,
+                "name": name,
+                "personKey": pk,
+                "position": str(r.get("position") or "").upper(),
+                "totalGames": 0,
+                "gamesInLast4": 0,
+                "playedLastGame": False,
+                "carries": [],
+                "targets": [],
+            })
+            sp["totalGames"] += 1
+            if day in recent_date_set:
+                sp["gamesInLast4"] += 1
+            if day == last_date:
+                sp["playedLastGame"] = True
+            sp["carries"].append(car or 0.0)
+            sp["targets"].append(tgt or 0.0)
+
+        if day not in recent_date_set:
             continue
         is_new_prof = key not in profiles
         prof = profiles.setdefault(key, {
@@ -240,12 +270,7 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
             bpk = base_person_key(name)
             if bpk:
                 base_candidates[bpk].append(prof)
-        st = r.get("stats") or {}
-        usage = r.get("usage") or {}
-        car = num(st.get("rushing_attempts"))
-        tgt = num(st.get("targets"))
-        spct = num(usage.get("offense_pct"))
-        if (car or 0) > 0 or (tgt or 0) > 0 or (spct or 0) > 0 or (num(st.get("passing_attempts")) or 0) > 0:
+        if active_row:
             prof["gamesInLast4"] += 1
             if day == last_date:
                 prof["playedLastGame"] = True
@@ -318,10 +343,44 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
 
     by_base_key = {k: v[0] for k, v in by_base_counts.items() if len(v) == 1}
 
+    # Detect high-usage starters returning from a 2+ game absence (cleared/active today).
+    returning_rb, returning_wrte = [], []
+    if len(recent_dates) >= 3:
+        for sp in season_profiles.values():
+            if sp["playedLastGame"] or sp["gamesInLast4"] > 2 or sp["totalGames"] < 3:
+                continue
+            own = by_id.get(sp["playerId"]) or by_key.get(sp["personKey"]) or by_base_key.get(base_person_key(sp["name"]))
+            if own and own["status"] in ("Out", "Doubtful"):
+                continue
+            avg_car = statistics.fmean(sp["carries"]) if sp["carries"] else 0.0
+            avg_tgt = statistics.fmean(sp["targets"]) if sp["targets"] else 0.0
+            if sp["position"] in RB_POSITIONS and avg_car >= 10.0:
+                returning_rb.append({
+                    "player": sp["name"],
+                    "personKey": sp["personKey"],
+                    "playerId": sp["playerId"],
+                    "position": sp["position"],
+                    "avgCarries": round(avg_car, 2),
+                    "avgTargets": round(avg_tgt, 2),
+                    "gamesInLast4": sp["gamesInLast4"],
+                })
+            elif sp["position"] in WRTE_POSITIONS and avg_tgt >= 5.5:
+                returning_wrte.append({
+                    "player": sp["name"],
+                    "personKey": sp["personKey"],
+                    "playerId": sp["playerId"],
+                    "position": sp["position"],
+                    "avgCarries": round(avg_car, 2),
+                    "avgTargets": round(avg_tgt, 2),
+                    "gamesInLast4": sp["gamesInLast4"],
+                })
+
     return {
         "team": t,
         "newOutRb": sorted(new_out_rb, key=lambda r: r["avgCarries"], reverse=True),
         "newOutWrTe": sorted(new_out_wrte, key=lambda r: r["avgTargets"], reverse=True),
+        "returningRb": sorted(returning_rb, key=lambda r: r["avgCarries"], reverse=True),
+        "returningWrTe": sorted(returning_wrte, key=lambda r: r["avgTargets"], reverse=True),
         "ongoingOut": ongoing_out,
         "questionableKey": questionable_key,
         "qbOut": qb_out,
@@ -333,7 +392,7 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
 
 
 def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, base_volume, team_absences):
-    """Evaluate target player status, Under-trap block, and capped volume multiplier."""
+    """Evaluate target player status, Under/Over traps, and capped volume multiplier."""
     pid = str(player_id or "")
     pk = person_key(player_name)
     bpk = base_person_key(player_name)
@@ -354,6 +413,7 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
     vacated_targets = 0.0
     volume_mult = 1.0
     new_absence_under_trap = False
+    returning_starter_over_trap = False
     trap_reason = None
 
     def _is_self(rec):
@@ -381,7 +441,22 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
             if base_vol >= 3.0:
                 volume_mult = round(min(MAX_WRTE_MULT, 1.0 + 0.35 * vacated_targets / max(base_vol, 4.0)), 4)
 
-    qb_out = bool(ta.get("qbOut")) and pos not in QB_POSITIONS
+    # Returning-starter caution: recent backup workload may regress when starter returns from 2+ week absence.
+    if not withhold and pos in RB_POSITIONS and market in ("rushing_yards", "receptions", "receiving_yards"):
+        ret_rbs = [r for r in ta.get("returningRb", []) if not _is_self(r)]
+        if ret_rbs:
+            returning_starter_over_trap = True
+            names = ", ".join(f"{r['player']} ({r['avgCarries']:.1f} car/gm)" for r in ret_rbs[:2])
+            warnings.append(f"Returning RB starter ({names}) — backup touches may regress; auto-pass Overs.")
+    if not withhold and pos in WRTE_POSITIONS and market in ("receptions", "receiving_yards"):
+        ret_wrte = [r for r in ta.get("returningWrTe", []) if not _is_self(r)]
+        if ret_wrte:
+            returning_starter_over_trap = True
+            names = ", ".join(f"{r['player']} ({r['avgTargets']:.1f} tgt/gm)" for r in ret_wrte[:2])
+            warnings.append(f"Returning WR/TE starter ({names}) — backup target share may regress; auto-pass Overs.")
+
+    team_qb_out = bool(ta.get("qbOut"))
+    qb_out = team_qb_out and pos not in QB_POSITIONS
     ol_alert = int(ta.get("olOutCount") or 0) >= 2
     if qb_out:
         warnings.append("Starting QB Out/Doubtful; elevated passing/script uncertainty.")
@@ -395,8 +470,10 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
         "vacatedCarries": vacated_carries,
         "vacatedTargets": vacated_targets,
         "newAbsenceUnderTrap": new_absence_under_trap,
+        "returningStarterOverTrap": returning_starter_over_trap,
         "trapReason": trap_reason,
         "qbOut": qb_out,
+        "teamQbOut": team_qb_out,
         "olInjuryAlert": ol_alert,
         "warnings": warnings,
     }

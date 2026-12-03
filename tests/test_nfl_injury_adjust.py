@@ -132,6 +132,27 @@ class NflInjuryAdjustTests(unittest.TestCase):
         adj = evaluate_nfl_injury_adjustment("wr2", "Konata Mumpfield", "WR", "receptions", 3.5, la_abs)
         self.assertTrue(adj["newAbsenceUnderTrap"])
 
+    def test_returning_starter_flags_backup_over_trap(self):
+        season_rows = [
+            # Starter Kenneth Walker III played Weeks 6-8 (18 car/gm) then missed Weeks 10-12
+            {"date": "2026-10-11", "player_id": "rb1", "name": "Kenneth Walker III", "position": "RB", "stats": {"rushing_attempts": 18.0}, "usage": {"offense_pct": 0.70}},
+            {"date": "2026-10-18", "player_id": "rb1", "name": "Kenneth Walker III", "position": "RB", "stats": {"rushing_attempts": 20.0}, "usage": {"offense_pct": 0.72}},
+            {"date": "2026-10-25", "player_id": "rb1", "name": "Kenneth Walker III", "position": "RB", "stats": {"rushing_attempts": 17.0}, "usage": {"offense_pct": 0.68}},
+            # Backup Emmett Johnson carried the load in Weeks 10-12
+            {"date": "2026-11-12", "player_id": "rb2", "name": "Emmett Johnson", "position": "RB", "stats": {"rushing_attempts": 16.0}, "usage": {"offense_pct": 0.65}},
+            {"date": "2026-11-19", "player_id": "rb2", "name": "Emmett Johnson", "position": "RB", "stats": {"rushing_attempts": 18.0}, "usage": {"offense_pct": 0.70}},
+            {"date": "2026-11-26", "player_id": "rb2", "name": "Emmett Johnson", "position": "RB", "stats": {"rushing_attempts": 17.0}, "usage": {"offense_pct": 0.72}},
+        ]
+        # Walker is Active/cleared today (not Out/Doubtful)
+        kc_abs = classify_nfl_team_absences("KC", [{"player": "Kenneth Walker III", "position": "RB", "status": "Active"}], season_rows)
+        self.assertEqual([r["player"] for r in kc_abs["returningRb"]], ["Kenneth Walker III"])
+
+        # Backup Emmett Johnson gets returningStarterOverTrap; Walker himself does not
+        adj_backup = evaluate_nfl_injury_adjustment("rb2", "Emmett Johnson", "RB", "receptions", 3.0, kc_abs)
+        self.assertTrue(adj_backup["returningStarterOverTrap"])
+        adj_starter = evaluate_nfl_injury_adjustment("rb1", "Kenneth Walker III", "RB", "receptions", 3.0, kc_abs)
+        self.assertFalse(adj_starter["returningStarterOverTrap"])
+
 
 if __name__ == "__main__":
     unittest.main()

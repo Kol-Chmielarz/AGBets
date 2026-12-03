@@ -332,7 +332,7 @@ class NflScanGateTests(unittest.TestCase):
                  mock.patch.object(scan_mod, "game_weather", return_value={"data": {"roof_type": "dome", "weather_flags": []}}), \
                  mock.patch.object(scan_mod, "forecast_v4", return_value=fake_v4_resp), \
                  mock.patch.object(scan_mod, "forecast_v3", side_effect=fake_forecast_v3):
-                res = run_scan(week=None, season=2026, use_kalshi=False, db_path=root / "test.sqlite3")
+                res = run_scan(week=None, season=2026, use_kalshi=False, refresh_official_report=False, db_path=root / "test.sqlite3")
 
             self.assertEqual(scoreboard_calls, [(None, None)])
             self.assertEqual(res["week"], 13)
@@ -345,6 +345,40 @@ class NflScanGateTests(unittest.TestCase):
             # forecast_v3 reused preloaded dataset and artifact instead of reloading from disk
             self.assertIs(v3_kwargs_seen[0]["dataset"], fake_dataset)
             self.assertIsNotNone(v3_kwargs_seen[0]["artifact"])
+
+    def test_backup_qb_starter_under_trap_and_returning_starter_over_trap_block_plays(self):
+        v4_qb = {
+            "available": True,
+            "mean": 9.0,
+            "vol_eff_mean": 9.2,
+            "projected_volume": 14.0,  # mop-up backup pass-attempt prior
+            "env_features": {"qb_changed": 1.0},
+            "variance_model": {"gamma": 0.0, "c0": 4.5, "floor": 3.0, "bias": 0.0, "z_residuals": [-1.0, -0.4, 0.0, 0.4, 1.0]},
+            "prob_family": "scaled_empirical",
+        }
+        inj_qb = {"playerStatus": "Healthy", "withhold": False, "volumeMultiplier": 1.0, "teamQbOut": True, "qbOut": False, "olInjuryAlert": False, "warnings": []}
+        res_qb = evaluate_nfl_prop_gates(
+            _meta("Joe Milton III", "PHI", "QB"), "completions", {"line": 19.5, "open_line": 20.5, "move": -1.0},
+            v4_qb, v2_mean=9.5, v3_mean=9.5, inj_adj=inj_qb, weather_flags_list=[],
+        )
+        self.assertEqual(res_qb["status"], "REJECTED")
+        self.assertIn("backup_qb_starter_trap", res_qb["rejectReasons"])
+
+        v4_rb = {
+            "available": True,
+            "mean": 4.5,
+            "vol_eff_mean": 4.4,
+            "projected_volume": 5.5,
+            "variance_model": {"gamma": 0.4, "c0": 0.85, "floor": 1.0, "bias": 0.0, "z_residuals": [-1.0, -0.3, 0.0, 0.3, 1.0]},
+            "prob_family": "scaled_empirical",
+        }
+        inj_ret = {"playerStatus": "Healthy", "withhold": False, "volumeMultiplier": 1.0, "returningStarterOverTrap": True, "qbOut": False, "olInjuryAlert": False, "warnings": []}
+        res_rb = evaluate_nfl_prop_gates(
+            _meta("Emmett Johnson", "KC", "RB"), "receptions", {"line": 2.5, "open_line": 2.5, "move": 0.0},
+            v4_rb, v2_mean=4.2, v3_mean=4.2, inj_adj=inj_ret, weather_flags_list=[],
+        )
+        self.assertEqual(res_rb["status"], "REJECTED")
+        self.assertIn("returning_starter_over_trap", res_rb["rejectReasons"])
 
 
 if __name__ == "__main__":
