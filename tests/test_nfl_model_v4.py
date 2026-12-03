@@ -4,6 +4,7 @@ from nfl.model_v4 import (
     anchored_prior,
     calibrated_prop_probabilities,
     fit_variance_curve,
+    forecast_v4,
     sigma_for_mean,
 )
 
@@ -43,6 +44,33 @@ class NflModelV4Tests(unittest.TestCase):
 
         p_int = calibrated_prop_probabilities(5.0, 5.0, vm_cnt, family="negative_binomial")
         self.assertGreater(p_int["push_probability"], 0.05)
+
+        p_neg = calibrated_prop_probabilities(5.0, -0.5, vm_cnt, family="negative_binomial")
+        self.assertEqual(p_neg["over_probability"], 1.0)
+        self.assertEqual(p_neg["under_probability"], 0.0)
+        self.assertEqual(p_neg["push_probability"], 0.0)
+
+    def test_forecast_v4_withholds_when_trained_through_reaches_game_date(self):
+        dataset = {
+            "games": {
+                "2026_12_KC_BUF": {
+                    "game_id": "2026_12_KC_BUF",
+                    "espn": "401873001",
+                    "gameday": "2026-11-26",
+                    "home_team": "BUF",
+                    "away_team": "KC",
+                    "season": "2026",
+                    "week": "12",
+                }
+            },
+            "player_ids": {"00-1": {"team": "KC"}},
+            "rows": [],
+            "team_plays": {},
+        }
+        artifact = {"trained_through": "2026-11-30", "markets": {"receptions": {"method": "v4_ridge@0.5"}}}
+        resp = forecast_v4("00-1", "receptions", "401873001", team="KC", dataset=dataset, artifact=artifact)
+        self.assertFalse(resp["available"])
+        self.assertTrue(any("trained_through" in n for n in resp["notes"]))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from nfl.analytics import implied_probability, no_vig_probabilities
 from nfl.environment import game_weather
 from nfl.features_v4 import PositionDefenseIndex, QbProfileIndex, load_rich_nfl_data
-from nfl.injury_adjust import classify_nfl_team_absences, evaluate_nfl_injury_adjustment, load_nfl_team_injuries
+from nfl.injury_adjust import base_person_key, classify_nfl_team_absences, evaluate_nfl_injury_adjustment, load_nfl_team_injuries
 from nfl.injury_history import person_key
 from nfl.model import num
 from nfl.model_v2 import MARKETS, ROOT, forecast_for_game, recorded_team_totals, team_key
@@ -251,24 +251,37 @@ def enrich_nfl_with_hardrock(cache, games_by_id, qualified, api_key, max_juice=-
             quota = dict(ometa["quota"])
 
         hr_map = defaultdict(dict)
+        hr_base_map = defaultdict(dict)
+        hr_base_names = defaultdict(set)
         for book in (raw_odds or {}).get("bookmakers", []):
             if book.get("key") != "hardrockbet_fl":
                 continue
             for mkt in book.get("markets", []):
                 mkey = mkt.get("key")
                 for out in mkt.get("outcomes", []):
-                    pk = person_key(out.get("description") or "")
+                    desc = out.get("description") or ""
+                    pk = person_key(desc)
+                    bpk = base_person_key(desc)
                     side = str(out.get("name") or "").casefold()
                     if pk and side in ("over", "under"):
-                        hr_map[(pk, mkey)][side] = {"line": num(out.get("point")), "odds": out.get("price")}
+                        rec = {"line": num(out.get("point")), "odds": out.get("price")}
+                        hr_map[(pk, mkey)][side] = rec
+                        if bpk:
+                            hr_base_names[(bpk, mkey)].add(pk)
+                            hr_base_map[(bpk, mkey)][side] = rec
 
         for c in items:
             mkey = ODDS_API_MARKET_MAP.get(c["market"])
             pk = person_key(c["player"])
+            bpk = base_person_key(c["player"])
             side = c["bestSide"]
             opp_side = "under" if side == "over" else "over"
-            hr_s = hr_map.get((pk, mkey), {}).get(side)
-            hr_o = hr_map.get((pk, mkey), {}).get(opp_side)
+            hr_sides = hr_map.get((pk, mkey))
+            if not hr_sides and bpk and len(hr_base_names.get((bpk, mkey), ())) == 1:
+                hr_sides = hr_base_map.get((bpk, mkey))
+            hr_sides = hr_sides or {}
+            hr_s = hr_sides.get(side)
+            hr_o = hr_sides.get(opp_side)
             if not hr_s or hr_s["line"] is None or hr_s["odds"] is None:
                 c["hardRockFl"] = None
                 continue
@@ -291,6 +304,31 @@ def enrich_nfl_with_hardrock(cache, games_by_id, qualified, api_key, max_juice=-
         "requestsRemaining": quota.get("x-requests-remaining"),
         "requestsUsed": quota.get("x-requests-used"),
     }
+
+
+def _load_official_week_entries(season, week, injury_dir=None):
+    """Load cached official NFL.com weekly injury entries when available on disk."""
+    if not season or not week:
+        return []
+    base = injury_dir or (ROOT / "data" / "nfl-injuries")
+    path = base / "official" / f"{int(season)}-week-{int(week):02d}.json"
+    if not path.is_file():
+        return []
+    try:
+        report = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    sections = report.get("sections") if isinstance(report, dict) else None
+    if not isinstance(sections, dict):
+        return []
+    entries = []
+    for team, section in sections.items():
+        if not isinstance(section, dict) or not isinstance(section.get("entries"), list):
+            continue
+        for entry in section["entries"]:
+            if isinstance(entry, dict):
+                entries.append({"team": team, **entry})
+    return entries
 
 
 def run_scan(
@@ -318,6 +356,7 @@ def run_scan(
     v3_path = ROOT / "data" / "nfl-model-v3" / "model.json"
     v4_art = json.loads(v4_path.read_text()) if v4_path.exists() else None
     v2_art = json.loads(v2_path.read_text()) if v2_path.exists() else None
+    v3_art = json.loads(v3_path.read_text()) if v3_path.exists() else None
     if v4_art is None:
         raise FileNotFoundError("Missing data/nfl-model-v4/model.json. Run python3 -m nfl.model_v4 first.")
 
@@ -326,20 +365,36 @@ def run_scan(
     qb_idx = QbProfileIndex(dataset["rows"])
     qb_changed_map = build_qb_history(dataset["games"])
     totals = recorded_team_totals(dataset["rows"], dataset["team_plays"])
+    dataset["_recorded_totals"] = totals
     espn_to_gsis = dataset["espn_to_gsis"]
 
-    sb = provider.scoreboard(week=week, season=season)
-    all_events = sb["data"].get("events", [])
-    games = [e for e in all_events if include_started or e.get("state") == "pre"]
+    # When week is omitted, fetch the active NFL week instead of the full calendar-year schedule.
+    sb = provider.scoreboard(week=week, season=season) if week is not None else provider.scoreboard()
+    sb_data = sb.get("data") or {}
+    resolved_week = week if week is not None else sb_data.get("week")
+    resolved_season = sb_data.get("season") or season
+    all_events = sb_data.get("events", [])
+    games = [e for e in all_events if include_started or (e.get("status_state") or e.get("state")) == "pre"]
     games_by_id = {str(g["id"]): g for g in games}
 
-    inj_raw = provider.injuries()["data"].get("injuries", [])
-    all_teams = [team_key(g[side]["abbreviation"]) for g in games for side in ("home", "away")]
-    team_inj_map = load_nfl_team_injuries(espn_injuries=inj_raw, teams=all_teams)
+    inj_data = provider.injuries().get("data") or {}
+    official_entries = _load_official_week_entries(resolved_season, resolved_week)
+    all_teams = [
+        team_key((g.get(side) or {}).get("abbreviation"))
+        for g in games
+        for side in ("home", "away")
+        if (g.get(side) or {}).get("abbreviation")
+    ]
+    team_inj_map = load_nfl_team_injuries(
+        espn_injuries=inj_data,
+        official_entries=official_entries,
+        teams=all_teams,
+        espn_to_gsis=espn_to_gsis,
+    )
 
     rows_by_team = defaultdict(list)
     for r in dataset["rows"]:
-        if int(r.get("season", 0)) == int(season):
+        if int(r.get("season", 0)) == int(resolved_season):
             rows_by_team[team_key(r["team"])].append(r)
 
     game_context = []
@@ -347,8 +402,10 @@ def run_scan(
 
     for g in games:
         eid = str(g["id"])
-        home_abbr = team_key(g["home"]["abbreviation"])
-        away_abbr = team_key(g["away"]["abbreviation"])
+        home_abbr = team_key((g.get("home") or {}).get("abbreviation"))
+        away_abbr = team_key((g.get("away") or {}).get("abbreviation"))
+        if not home_abbr or not away_abbr:
+            continue
         matchup = f"{away_abbr} @ {home_abbr}"
 
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -367,7 +424,7 @@ def run_scan(
             "espnEventId": eid,
             "matchup": matchup,
             "date": g.get("date"),
-            "roof": weather_resp.get("roof_type"),
+            "roof": weather_resp.get("roof_type") or "unknown",
             "weatherFlags": wflags,
             "homeQbOut": home_abs["qbOut"],
             "awayQbOut": away_abs["qbOut"],
@@ -418,8 +475,11 @@ def run_scan(
                     v2_mean = v2_res.get("mean")
 
             v3_mean = None
-            if v3_path.exists():
-                v3_res = forecast_v3(gsis_id, market, eid, team=pteam, model_path=v3_path)
+            if v3_art:
+                v3_res = forecast_v3(
+                    gsis_id, market, eid, team=pteam,
+                    dataset=dataset, artifact=v3_art, totals=totals, qb_map=qb_changed_map,
+                )
                 if v3_res and v3_res.get("available"):
                     v3_mean = v3_res.get("mean")
 
@@ -462,8 +522,8 @@ def run_scan(
         c.pop("probFamily", None)
 
     return {
-        "season": season,
-        "week": week,
+        "season": resolved_season,
+        "week": resolved_week,
         "gamesScanned": len(games),
         "oddsApiQuota": odds_meta,
         "qualifiedProps": qualified,
@@ -485,13 +545,16 @@ def format_scan_text(result):
             side_txt = f"{c['bestSide'].title()} {c['line']}"
             mv = f" (open {c['openLine']}, {c['move']:+g})" if c.get("openLine") is not None and c.get("move") else ""
             hr = c.get("hardRockFl")
-            hr_txt = f" | HR FL {hr['line']} ({hr['odds']:+d}, edge {hr['edge']:+.1%})" if hr else ""
+            hr_juice = " [HEAVY_JUICE]" if hr and hr.get("juiceWarning") else ""
+            hr_txt = f" | HR FL {hr['line']} ({hr['odds']:+d}, edge {hr['edge']:+.1%}){hr_juice}" if hr else ""
             wtxt = f" [WEATHER:{','.join(c['weatherFlags'])}]" if c["weatherFlags"] else ""
             lines.append(
                 f"  [{c['suggestedUnits']:.2f}u] {c['player']} ({c['team']} {c['position']} | {c['matchup']}) "
                 f"{c['market']} {side_txt}{mv} | V4={c['v4Mean']} (p={c['probV4']:.1%}, edge {c['edgeV4']:+.1%}, "
                 f"stress {c['stressEdge']:+.1%}){wtxt}{hr_txt}"
             )
+            for warn in c.get("warnings") or []:
+                lines.append(f"      ! {warn}")
     if result.get("oddsApiQuota"):
         q = result["oddsApiQuota"]
         if q.get("error"):
@@ -520,7 +583,8 @@ def format_scan_text(result):
         if g["homeOlOut"] >= 2 or g["awayOlOut"] >= 2:
             alerts.append(f"OL_OUT({g['awayOlOut']}/{g['homeOlOut']})")
         alert_str = f" | {' '.join(alerts)}" if alerts else ""
-        lines.append(f"  {g['matchup']:11s} | Roof:{g['roof']:11s} | Props:{g['propsCount']:2d}{alert_str}")
+        roof_txt = str(g.get("roof") or "unknown")
+        lines.append(f"  {g['matchup']:11s} | Roof:{roof_txt:11s} | Props:{g['propsCount']:2d}{alert_str}")
     return "\n".join(lines)
 
 

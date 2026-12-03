@@ -2,20 +2,76 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import re
 import statistics
 
-from nfl.injury_history import GROUPS, person_key, team_key
+from nfl.injury_history import GROUPS, TEAMS, clean, person_key, team_key
 from nfl.model import num
 
 RB_POSITIONS = {"RB", "HB", "FB"}
 WRTE_POSITIONS = {"WR", "TE"}
 QB_POSITIONS = GROUPS["qb"]
 OL_POSITIONS = GROUPS["ol"]
+VALID_TEAMS = set(TEAMS.values())
+_SUFFIX_RE = re.compile(r"\s+(?:jr\.?|sr\.?|ii|iii|iv|v)$", re.I)
 
 MIN_VACATED_CARRIES_TRAP = 6.0
 MIN_VACATED_TARGETS_TRAP = 4.5
 MAX_RB_MULT = 1.22
 MAX_WRTE_MULT = 1.18
+
+
+def base_person_key(value):
+    """Name key with trailing generational suffix (Jr., Sr., II, III, IV, V) stripped."""
+    stripped = _SUFFIX_RE.sub("", clean(value)).strip()
+    return person_key(stripped)
+
+
+def _resolve_team(value):
+    """Resolve NFL team abbreviations, aliases (LAR/WSH/JAC), full team names, or dicts."""
+    if isinstance(value, dict):
+        for k in ("abbreviation", "abbr", "code", "name", "displayName"):
+            resolved = _resolve_team(value.get(k))
+            if resolved:
+                return resolved
+        return ""
+    raw = clean(value)
+    if not raw:
+        return ""
+    abbr = team_key(raw)
+    if abbr in VALID_TEAMS:
+        return abbr
+    upper = raw.upper()
+    if upper in TEAMS:
+        return TEAMS[upper]
+    tokens = re.findall(r"[A-Z0-9]+", upper)
+    if tokens and tokens[-1] in TEAMS:
+        return TEAMS[tokens[-1]]
+    return abbr
+
+
+def _iter_espn_entries(espn_injuries):
+    """Accept flat ESPN injury lists, data['teams'] lists, or full provider.injuries() envelopes."""
+    if not espn_injuries:
+        return
+    if isinstance(espn_injuries, dict):
+        inner = espn_injuries.get("data") if isinstance(espn_injuries.get("data"), dict) else espn_injuries
+        if isinstance(inner.get("teams"), list):
+            espn_injuries = inner["teams"]
+        elif isinstance(inner.get("injuries"), list):
+            espn_injuries = inner["injuries"]
+        else:
+            return
+    for item in espn_injuries:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("injuries"), list) and "team" in item:
+            team_info = item.get("team")
+            for sub in item["injuries"]:
+                if isinstance(sub, dict):
+                    yield {**sub, "team_info": team_info}
+        else:
+            yield item
 
 
 def _norm_status(value):
@@ -31,47 +87,77 @@ def _norm_status(value):
     return str(value or "Unknown").strip() or "Unknown"
 
 
-def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None):
+def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None, espn_to_gsis=None):
     """Merge official NFL injury entries (preferred when present) with live ESPN injuries per team."""
-    wanted = {team_key(t) for t in teams} if teams is not None else None
+    wanted = {_resolve_team(t) for t in teams} if teams is not None else None
+    espn_to_gsis = espn_to_gsis or {}
     merged = defaultdict(dict)
 
-    for item in espn_injuries or []:
-        t = team_key(item.get("team") or item.get("team_abbr") or (item.get("team_info") or {}).get("abbreviation"))
+    def _find_existing_key(team_bucket, pk, base_pk, pid, espn_id):
+        if pk in team_bucket:
+            return pk
+        for existing_k, rec in team_bucket.items():
+            if pid and rec.get("playerId") and rec["playerId"] == pid:
+                return existing_k
+            if espn_id and rec.get("espnId") and rec["espnId"] == espn_id:
+                return existing_k
+            if base_pk and base_person_key(rec.get("player")) == base_pk:
+                return existing_k
+        return pk
+
+    for item in _iter_espn_entries(espn_injuries):
+        t = _resolve_team(item.get("team") or item.get("team_abbr") or item.get("team_info"))
         if not t or (wanted is not None and t not in wanted):
             continue
-        name = item.get("player") or item.get("name") or item.get("displayName") or ""
+        player_field = item.get("player")
+        if isinstance(player_field, dict):
+            name = player_field.get("name") or player_field.get("displayName") or ""
+            espn_id = str(player_field.get("id") or "")
+            pos = str(player_field.get("position") or item.get("position") or "").upper()
+        else:
+            name = player_field or item.get("name") or item.get("displayName") or ""
+            espn_id = str(item.get("espn_id") or item.get("espnId") or "")
+            pos = str(item.get("position") or "").upper()
         pk = person_key(name)
         if not pk:
             continue
+        raw_pid = str(item.get("gsis_id") or item.get("player_id") or item.get("playerId") or "")
+        pid = raw_pid or str(espn_to_gsis.get(espn_id) or espn_id)
         merged[t][pk] = {
             "player": name,
             "personKey": pk,
-            "playerId": str(item.get("player_id") or item.get("playerId") or ""),
+            "playerId": pid,
+            "espnId": espn_id,
             "team": t,
-            "position": str(item.get("position") or "").upper(),
+            "position": pos,
             "status": _norm_status(item.get("status")),
-            "detail": item.get("detail") or item.get("comment") or "",
+            "detail": item.get("description") or item.get("detail") or item.get("comment") or "",
             "source": "espn",
         }
 
     for item in official_entries or []:
-        t = team_key(item.get("team"))
+        if not isinstance(item, dict):
+            continue
+        t = _resolve_team(item.get("team"))
         if not t or (wanted is not None and t not in wanted):
             continue
-        name = item.get("player") or item.get("name") or ""
+        name = item.get("full_name") or item.get("player") or item.get("name") or ""
         pk = person_key(name)
         if not pk:
             continue
-        prev = merged[t].get(pk, {})
+        espn_id = str(item.get("espn_id") or item.get("espnId") or "")
+        pid = str(item.get("gsis_id") or item.get("player_id") or item.get("playerId") or espn_to_gsis.get(espn_id) or "")
+        slot_key = _find_existing_key(merged[t], pk, base_person_key(name), pid, espn_id)
+        prev = merged[t].pop(slot_key, {})
         merged[t][pk] = {
             "player": name,
             "personKey": pk,
-            "playerId": str(item.get("player_id") or prev.get("playerId") or ""),
+            "playerId": pid or prev.get("playerId") or "",
+            "espnId": espn_id or prev.get("espnId") or "",
             "team": t,
             "position": str(item.get("position") or prev.get("position") or "").upper(),
-            "status": _norm_status(item.get("status")),
-            "detail": item.get("injury") or item.get("detail") or prev.get("detail") or "",
+            "status": _norm_status(item.get("report_status") or item.get("status")),
+            "detail": item.get("report_primary_injury") or item.get("injury") or item.get("detail") or prev.get("detail") or "",
             "source": "official_nfl",
         }
 
@@ -81,24 +167,28 @@ def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None
 
 def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
     """Classify each Out/Doubtful teammate as new vs ongoing using the team's last 4 completed games."""
-    t = team_key(team)
+    t = _resolve_team(team)
     recent_dates = sorted({str(r.get("date") or "") for r in (team_recent_player_rows or []) if r.get("date")}, reverse=True)[:4]
     last_date = recent_dates[0] if recent_dates else None
     recent_date_set = set(recent_dates)
 
     profiles = {}
+    profiles_by_id = {}
+    base_candidates = defaultdict(list)
     for r in team_recent_player_rows or []:
         day = str(r.get("date") or "")
         if day not in recent_date_set:
             continue
-        pk = person_key(r.get("name") or r.get("player_name") or "")
+        name = r.get("name") or r.get("player_name") or ""
+        pk = person_key(name)
         pid = str(r.get("player_id") or "")
         key = pk or pid
         if not key:
             continue
+        is_new_prof = key not in profiles
         prof = profiles.setdefault(key, {
             "playerId": pid,
-            "name": r.get("name") or r.get("player_name") or "",
+            "name": name,
             "position": str(r.get("position") or "").upper(),
             "gamesInLast4": 0,
             "playedLastGame": False,
@@ -106,6 +196,12 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
             "targets": [],
             "snapPcts": [],
         })
+        if is_new_prof:
+            if pid:
+                profiles_by_id[pid] = prof
+            bpk = base_person_key(name)
+            if bpk:
+                base_candidates[bpk].append(prof)
         st = r.get("stats") or {}
         usage = r.get("usage") or {}
         car = num(st.get("rushing_attempts"))
@@ -120,15 +216,22 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
             if spct is not None:
                 prof["snapPcts"].append(spct)
 
+    profiles_by_base = {k: v[0] for k, v in base_candidates.items() if len(v) == 1}
+
     new_out_rb, new_out_wrte, ongoing_out, questionable_key = [], [], [], []
     qb_out = False
     ol_out_count = 0
     by_key = {}
+    by_id = {}
+    by_base_counts = defaultdict(list)
 
     for entry in injury_entries or []:
-        pk = entry.get("personKey") or person_key(entry.get("player"))
+        pname = entry.get("player") or ""
+        pk = entry.get("personKey") or person_key(pname)
+        bpk = base_person_key(pname)
+        entry_pid = str(entry.get("playerId") or "")
         status = _norm_status(entry.get("status"))
-        prof = profiles.get(pk)
+        prof = profiles.get(pk) or (profiles_by_id.get(entry_pid) if entry_pid else None) or profiles_by_base.get(bpk)
         pos = str(entry.get("position") or (prof["position"] if prof else "")).upper()
         g4 = prof["gamesInLast4"] if prof else 0
         played_last = prof["playedLastGame"] if prof else False
@@ -137,9 +240,10 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
         avg_snap = statistics.fmean(prof["snapPcts"]) if prof and prof["snapPcts"] else 0.0
 
         rec = {
-            "player": entry.get("player") or (prof["name"] if prof else "Unknown"),
+            "player": pname or (prof["name"] if prof else "Unknown"),
             "personKey": pk,
-            "playerId": entry.get("playerId") or (prof["playerId"] if prof else ""),
+            "playerId": entry_pid or (prof["playerId"] if prof else ""),
+            "espnId": str(entry.get("espnId") or ""),
             "position": pos,
             "status": status,
             "detail": entry.get("detail") or "",
@@ -151,6 +255,12 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
         }
         if pk:
             by_key[pk] = rec
+        if rec["playerId"]:
+            by_id[rec["playerId"]] = rec
+        if rec["espnId"]:
+            by_id[rec["espnId"]] = rec
+        if bpk:
+            by_base_counts[bpk].append(rec)
 
         if status in ("Out", "Doubtful"):
             is_new = (g4 >= 2) or (played_last and (avg_car >= 5.0 or avg_tgt >= 3.5 or avg_snap >= 0.35))
@@ -168,6 +278,8 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
             if avg_car >= 6.0 or avg_tgt >= 4.0 or avg_snap >= 0.50 or pos in QB_POSITIONS:
                 questionable_key.append(rec)
 
+    by_base_key = {k: v[0] for k, v in by_base_counts.items() if len(v) == 1}
+
     return {
         "team": t,
         "newOutRb": sorted(new_out_rb, key=lambda r: r["avgCarries"], reverse=True),
@@ -177,14 +289,19 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
         "qbOut": qb_out,
         "olOutCount": ol_out_count,
         "byKey": by_key,
+        "byId": by_id,
+        "byBaseKey": by_base_key,
     }
 
 
 def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, base_volume, team_absences):
     """Evaluate target player status, Under-trap block, and capped volume multiplier."""
+    pid = str(player_id or "")
     pk = person_key(player_name)
+    bpk = base_person_key(player_name)
     pos = str(position or "").upper()
-    own = (team_absences or {}).get("byKey", {}).get(pk)
+    ta = team_absences or {}
+    own = (ta.get("byId") or {}).get(pid) or (ta.get("byKey") or {}).get(pk) or (ta.get("byBaseKey") or {}).get(bpk)
     status = own["status"] if own else "Healthy"
     withhold = status in ("Out", "Doubtful")
     base_vol = num(base_volume) or 0.0
@@ -201,8 +318,11 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
     new_absence_under_trap = False
     trap_reason = None
 
+    def _is_self(rec):
+        return (rec.get("personKey") == pk) or (pid and rec.get("playerId") == pid)
+
     if not withhold and market == "rushing_yards" and pos in RB_POSITIONS:
-        other_rbs = [r for r in (team_absences or {}).get("newOutRb", []) if r.get("personKey") != pk]
+        other_rbs = [r for r in ta.get("newOutRb", []) if not _is_self(r)]
         vacated_carries = round(sum(r["avgCarries"] for r in other_rbs), 2)
         if vacated_carries >= MIN_VACATED_CARRIES_TRAP:
             new_absence_under_trap = True
@@ -213,7 +333,7 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
                 volume_mult = round(min(MAX_RB_MULT, 1.0 + 0.45 * vacated_carries / max(base_vol, 8.0)), 4)
 
     if not withhold and market in ("receptions", "receiving_yards") and pos in WRTE_POSITIONS:
-        other_wrte = [r for r in (team_absences or {}).get("newOutWrTe", []) if r.get("personKey") != pk]
+        other_wrte = [r for r in ta.get("newOutWrTe", []) if not _is_self(r)]
         vacated_targets = round(sum(r["avgTargets"] for r in other_wrte), 2)
         if vacated_targets >= MIN_VACATED_TARGETS_TRAP:
             new_absence_under_trap = True
@@ -223,12 +343,12 @@ def evaluate_nfl_injury_adjustment(player_id, player_name, position, market, bas
             if base_vol >= 3.0:
                 volume_mult = round(min(MAX_WRTE_MULT, 1.0 + 0.35 * vacated_targets / max(base_vol, 4.0)), 4)
 
-    qb_out = bool((team_absences or {}).get("qbOut")) and pos not in QB_POSITIONS
-    ol_alert = int((team_absences or {}).get("olOutCount") or 0) >= 2
+    qb_out = bool(ta.get("qbOut")) and pos not in QB_POSITIONS
+    ol_alert = int(ta.get("olOutCount") or 0) >= 2
     if qb_out:
         warnings.append("Starting QB Out/Doubtful; elevated passing/script uncertainty.")
     if ol_alert:
-        warnings.append(f"{team_absences['olOutCount']} OL listed Out/Doubtful; rushing/protection risk.")
+        warnings.append(f"{ta['olOutCount']} OL listed Out/Doubtful; rushing/protection risk.")
 
     return {
         "playerStatus": status,

@@ -133,6 +133,8 @@ def load_rich_nfl_data(data_dir=None, advanced_dir=None, overlay_path=None, seas
                 for r in csv.DictReader(handle):
                     gsis = str(r.get("gsis_id") or "").strip()
                     espn = str(r.get("espn_id") or "").strip()
+                    if espn.endswith(".0"):
+                        espn = espn[:-2]
                     if gsis and espn:
                         espn_to_gsis[espn] = gsis
                         gsis_to_espn[gsis] = espn

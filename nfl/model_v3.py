@@ -366,7 +366,8 @@ def run(data_dir=None, overlay_path=None, out_dir=None, as_of=None):
 
 
 def forecast_v3(player_id, market, event_id, team=None, line=None, side="over", odds=None, opposite_odds=None,
-                data_dir=None, model_path=None, overlay_path=None):
+                data_dir=None, model_path=None, overlay_path=None,
+                dataset=None, artifact=None, totals=None, qb_map=None):
     """Live pregame research forecast using Model v3 + calibrated Over/Under/Push probabilities."""
     data_dir = Path(data_dir or ROOT / "data" / "nfl-history")
     overlay_path = Path(overlay_path or ROOT / "data" / "nfl-reconciliation" / "overlay.json")
@@ -375,15 +376,17 @@ def forecast_v3(player_id, market, event_id, team=None, line=None, side="over", 
         "available": False, "model_version": VERSION, "market": market, "mean": None,
         "notes": ["V3 research preview (Vegas lines, dome/roof, QB continuity); conditional on playing."],
     }
-    if not model_path.exists():
-        resp["notes"].append("No fitted v3 artifact available.")
-        return resp
-    artifact = json.loads(model_path.read_text())
+    if artifact is None:
+        if not model_path.exists():
+            resp["notes"].append("No fitted v3 artifact available.")
+            return resp
+        artifact = json.loads(model_path.read_text())
     cfg = artifact.get("markets", {}).get(market)
     if not cfg:
         resp["notes"].append("Unsupported V3 market.")
         return resp
-    dataset = load_dataset(data_dir, overlay_path=overlay_path if overlay_path.exists() else None)
+    if dataset is None:
+        dataset = load_dataset(data_dir, overlay_path=overlay_path if overlay_path.exists() else None)
     game = dataset["games"].get(str(event_id))
     if not game:
         matches = [g for g in dataset["games"].values() if str(g.get("espn")) == str(event_id)]
@@ -405,7 +408,8 @@ def forecast_v3(player_id, market, event_id, team=None, line=None, side="over", 
         "team": team, "opponent": opponent, "home": float(team == game["home_team"]),
         "as_of": live_as_of(game),
     }
-    totals = recorded_team_totals(dataset["rows"], dataset["team_plays"])
+    if totals is None:
+        totals = recorded_team_totals(dataset["rows"], dataset["team_plays"])
     features, meta = build_features(
         [r for r in dataset["rows"] if r["player_id"] == player_id], target, market,
         [r for r in totals if r["team"] == team],
@@ -415,7 +419,8 @@ def forecast_v3(player_id, market, event_id, team=None, line=None, side="over", 
     if features is None:
         resp["notes"].append(meta.get("reason", "Insufficient prior history."))
         return resp
-    qb_map = build_qb_history(dataset["games"])
+    if qb_map is None:
+        qb_map = build_qb_history(dataset["games"])
     env = env_features_for_game(game, team, qb_map.get((game["game_id"], team)))
     features.update(env)
     mean_est = max(0.0, features["base"] + predict(cfg["regression"], features))

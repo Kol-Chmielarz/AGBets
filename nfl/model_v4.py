@@ -282,6 +282,8 @@ def calibrated_prop_probabilities(mean_val, line, var_model, family="scaled_empi
         return {"over_probability": over, "under_probability": under, "push_probability": push, "sigma": sig, "family": "gamma"}
 
     if family == "negative_binomial":
+        if line_f < 0.0:
+            return {"over_probability": 1.0, "under_probability": 0.0, "push_probability": 0.0, "sigma": sig, "family": "negative_binomial"}
         mu_adj = max(0.05, mu)
         var = max(mu_adj * 1.02, sig * sig)
         r = (mu_adj * mu_adj) / (var - mu_adj)
@@ -645,6 +647,11 @@ def forecast_v4(
     if not game:
         resp["notes"].append("Game not matched in nflverse schedule.")
         return resp
+    trained_day = game_day(artifact.get("trained_through"))
+    target_day = game_day(game.get("gameday"))
+    if trained_day is not None and target_day is not None and target_day <= trained_day:
+        resp["notes"].append("Withheld: model trained_through reaches this game date.")
+        return resp
 
     roster = dataset["player_ids"].get(player_id, {})
     team = team_key(team or roster.get("team"))
@@ -677,8 +684,12 @@ def forecast_v4(
     role = SPECS[market]["role_stat"]
     pos_bucket = prior_rows[-1].get("pos_bucket") if prior_rows else normalize_pos_bucket(meta.get("position"))
 
-    anc_base = anchored_prior(prior_rows, market, season) or features["base"]
-    anc_vol = anchored_prior(prior_rows, role, season) or (features.get("volume5") or 0.0)
+    anc_base = anchored_prior(prior_rows, market, season)
+    if anc_base is None:
+        anc_base = features["base"]
+    anc_vol = anchored_prior(prior_rows, role, season)
+    if anc_vol is None:
+        anc_vol = features.get("volume5") or 0.0
     recent5_extra = [r.get("extra") or {} for r in prior_rows[-5:]]
     prior_eff, k_eff = EFF_PRIOR[market]
     sum_stat = sum((num(r.get("stats", {}).get(market)) or 0.0) for r in prior_rows[-10:])

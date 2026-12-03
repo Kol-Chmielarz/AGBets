@@ -67,6 +67,51 @@ class NflInjuryAdjustTests(unittest.TestCase):
         self.assertFalse(adj["newAbsenceUnderTrap"])
         self.assertEqual(adj["volumeMultiplier"], 1.0)
 
+    def test_espn_nested_teams_and_official_nfl_schema_merge_and_dedup(self):
+        espn_payload = {
+            "teams": [
+                {
+                    "team": {"id": "12", "name": "Kansas City Chiefs", "abbreviation": None},
+                    "injuries": [
+                        {"player": {"id": "1001", "name": "Trey Smith", "position": "G"}, "status": "Out", "description": "Ankle"},
+                        {"player": {"id": "1002", "name": "Jaylon Moore", "position": "OT"}, "status": "Out", "description": "Ankle"},
+                        {"player": {"id": "1003", "name": "Joshua Ezeudu", "position": "G"}, "status": "Out", "description": "Foot"},
+                        {"player": {"id": "1004", "name": "Kenneth Walker III", "position": "RB"}, "status": "Questionable", "description": "Groin"},
+                    ],
+                },
+                {
+                    "team": {"id": "14", "name": "Los Angeles Rams", "abbreviation": None},
+                    "injuries": [
+                        {"player": {"id": "2001", "name": "Coleman Shelton", "position": "C"}, "status": "Out", "description": "Hamstring"},
+                    ],
+                },
+            ]
+        }
+        official_entries = [
+            {"team": "KC", "full_name": "Josh Ezeudu", "position": "OL", "report_status": "Questionable", "report_primary_injury": "foot", "gsis_id": "00-0037807"},
+            {"team": "LA", "full_name": "Coleman Shelton", "position": "OL", "report_status": "Out", "report_primary_injury": "hamstring", "gsis_id": "00-0034114"},
+        ]
+        by_team = load_nfl_team_injuries(
+            espn_injuries=espn_payload,
+            official_entries=official_entries,
+            teams=["KC", "LAR"],
+            espn_to_gsis={"1003": "00-0037807", "2001": "00-0034114", "1004": "00-0038134"},
+        )
+        self.assertIn("KC", by_team)
+        self.assertIn("LA", by_team)
+        # Official Questionable overrides ESPN Out for Ezeudu via shared gsis_id, so only 2 KC OL are Out (not 3).
+        kc_abs = classify_nfl_team_absences("KC", by_team["KC"], [])
+        self.assertEqual(kc_abs["olOutCount"], 2)
+        la_abs = classify_nfl_team_absences("LA", by_team["LA"], [])
+        self.assertEqual(la_abs["olOutCount"], 1)
+
+        # Suffix-stripped fallback and ID matching both find Kenneth Walker III -> Questionable
+        adj_name = evaluate_nfl_injury_adjustment("", "Kenneth Walker", "RB", "rushing_yards", 14.0, kc_abs)
+        self.assertEqual(adj_name["playerStatus"], "Questionable")
+        self.assertTrue(adj_name["olInjuryAlert"])
+        adj_id = evaluate_nfl_injury_adjustment("00-0038134", "K. Walker", "RB", "rushing_yards", 14.0, kc_abs)
+        self.assertEqual(adj_id["playerStatus"], "Questionable")
+
 
 if __name__ == "__main__":
     unittest.main()

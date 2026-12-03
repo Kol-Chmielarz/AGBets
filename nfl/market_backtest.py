@@ -43,47 +43,59 @@ STRESS_DELTA = {
 
 
 def _fetch_game_props(espn_id):
-    url = f"{CORE}/events/{espn_id}/competitions/{espn_id}/odds/100/propBets?limit=1000"
-    for attempt in range(3):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = json.loads(resp.read().decode())
-            by_key = {}
-            for item in raw.get("items", []):
-                if not isinstance(item, dict):
+    by_key = {}
+    for page in range(1, 5):
+        url = f"{CORE}/events/{espn_id}/competitions/{espn_id}/odds/100/propBets?limit=1000&page={page}"
+        raw = None
+        last_err = None
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = json.loads(resp.read().decode())
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = str(exc)
+                if attempt < 2:
+                    time.sleep(0.35 * (attempt + 1))
+        if last_err is not None or not isinstance(raw, dict):
+            if page == 1:
+                return str(espn_id), [], last_err or "failed"
+            break
+        items = raw.get("items", [])
+        if not items:
+            break
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            market = ESPN_PROP_TYPE_MAP.get(str((item.get("type") or {}).get("id") or ""))
+            if market not in MARKETS:
+                continue
+            cur = num(((item.get("current") or {}).get("target") or {}).get("value"))
+            if cur is None:
+                continue
+            m = ATHLETE_RE.search(str((item.get("athlete") or {}).get("$ref") or ""))
+            if not m:
+                continue
+            aid = m.group(1)
+            is_half = abs((cur % 1.0) - 0.5) < 1e-6
+            prev = by_key.get((aid, market))
+            if prev is not None:
+                prev_half = abs((prev["close_line"] % 1.0) - 0.5) < 1e-6
+                if prev_half or not is_half:
                     continue
-                market = ESPN_PROP_TYPE_MAP.get(str((item.get("type") or {}).get("id") or ""))
-                if market not in MARKETS:
-                    continue
-                cur = num(((item.get("current") or {}).get("target") or {}).get("value"))
-                if cur is None:
-                    continue
-                m = ATHLETE_RE.search(str((item.get("athlete") or {}).get("$ref") or ""))
-                if not m:
-                    continue
-                aid = m.group(1)
-                is_half = abs((cur % 1.0) - 0.5) < 1e-6
-                prev = by_key.get((aid, market))
-                if prev is not None:
-                    prev_half = abs((prev["close_line"] % 1.0) - 0.5) < 1e-6
-                    if prev_half or not is_half:
-                        continue
-                op = num(((item.get("open") or {}).get("target") or {}).get("value"))
-                by_key[(aid, market)] = {
-                    "espn_athlete_id": aid,
-                    "market": market,
-                    "open_line": op,
-                    "close_line": cur,
-                    "move": round(cur - op, 2) if op is not None else None,
-                }
-            return str(espn_id), list(by_key.values()), None
-        except Exception as exc:
-            if attempt < 2:
-                time.sleep(0.35 * (attempt + 1))
-            else:
-                return str(espn_id), [], str(exc)
-    return str(espn_id), [], "failed"
+            op = num(((item.get("open") or {}).get("target") or {}).get("value"))
+            by_key[(aid, market)] = {
+                "espn_athlete_id": aid,
+                "market": market,
+                "open_line": op,
+                "close_line": cur,
+                "move": round(cur - op, 2) if op is not None else None,
+            }
+        if int(raw.get("pageCount") or 1) <= page:
+            break
+    return str(espn_id), list(by_key.values()), None
 
 
 def collect_2026_prop_lines(games, cache_path=CACHE_PATH, refresh=False):
