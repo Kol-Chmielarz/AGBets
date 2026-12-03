@@ -13,12 +13,34 @@ MIN_VACATED_NEW_FOR_BUMP = 15.0
 MIN_VACATED_NEW_UNDER_TRAP = 20.0
 MIN_PLAYER_BASE_MINUTES = 14.0
 MIN_PLAYER_TRAP_MINUTES = 18.0
-CAPTURE_MULTIPLIER = 0.65
+CAPTURE_MULTIPLIER = 0.30
 ACTIVE_ROTATION_FLOOR = 160.0
 MAX_STARTER_SHARE = 0.28
-MAX_BUMP_STANDARD = 5.0
-MAX_BUMP_HEAVY_LOAD = 2.5
+MAX_BUMP_STANDARD = 2.0
+MAX_BUMP_HEAVY_LOAD = 1.2
 MINUTES_CEILING = 40.0
+
+
+def position_group(pos):
+    """Map ESPN position abbreviation into guard / wing / big / unknown."""
+    p = str(pos or "").strip().upper()
+    if p in ("PG", "G"):
+        return "guard"
+    if p in ("SG", "SF", "F", "G-F", "F-G"):
+        return "wing"
+    if p in ("PF", "C", "F-C", "C-F"):
+        return "big"
+    return "unknown"
+
+
+def position_overlap(pos_a, pos_b):
+    """Weight vacated teammate minutes by positional compatibility (centers do not boost guards)."""
+    ga, gb = position_group(pos_a), position_group(pos_b)
+    if "unknown" in (ga, gb) or ga == gb:
+        return 1.0
+    if {ga, gb} == {"guard", "big"}:
+        return 0.0
+    return 0.35
 
 
 def _normalized_status(value):
@@ -123,7 +145,7 @@ def load_team_injuries(target_date, team_ids=None, espn_injuries=None, official_
 
 
 def extract_boxscore_players(summary, team_id):
-    """Extract normalized per-player minutes and 3PA rows for one team from an ESPN summary."""
+    """Extract normalized per-player minutes, points, position, and 3PA rows for one team from an ESPN summary."""
     target = str(team_id)
     rows = []
     for group in summary.get("boxscore", {}).get("players", []):
@@ -135,15 +157,19 @@ def extract_boxscore_players(summary, team_id):
             athlete = athlete_row.get("athlete", {})
             pid = str(athlete.get("id") or "")
             name = athlete.get("displayName") or athlete.get("shortName") or ""
+            pos = (athlete.get("position") or {}).get("abbreviation") or ""
             stats = dict(zip(labels, athlete_row.get("stats", [])))
             mins = parse_minutes(stats.get("MIN"))
+            pts = finite_number(stats.get("PTS"))
             made, attempted = made_attempted(stats.get("3PT"))
             dnp = bool(athlete_row.get("didNotPlay")) or mins is None or mins <= 0
             rows.append({
                 "id": pid,
                 "name": name,
                 "normName": normalize_name(name),
+                "position": pos,
                 "minutes": float(mins) if not dnp and mins is not None else 0.0,
+                "points": float(pts) if not dnp and pts is not None else None,
                 "fg3a": float(attempted) if not dnp and attempted is not None else 0.0,
                 "fg3m": float(made) if not dnp and made is not None else 0.0,
                 "started": bool(athlete_row.get("starter")),
@@ -153,7 +179,7 @@ def extract_boxscore_players(summary, team_id):
 
 
 def _player_recent_profiles(recent_games):
-    """Build recent minutes/3PA profiles per player across up to 10 recent team games (most recent first)."""
+    """Build recent minutes/points/3PA profiles per player across up to 10 recent team games (most recent first)."""
     games = list(recent_games)[:10]
     by_key = {}
     alias_to_key = {}
@@ -172,18 +198,25 @@ def _player_recent_profiles(recent_games):
                 "id": pid,
                 "name": name,
                 "normName": norm,
+                "position": "",
                 "playedMinutes": [],
+                "playedPoints": [],
                 "playedFg3a": [],
                 "gamesInLast5": 0,
                 "playedLastGame": False,
             })
             if name and not prof["name"]:
                 prof["name"] = name
+            if p.get("position") and not prof["position"]:
+                prof["position"] = str(p["position"])
             mins = finite_number(p.get("minutes"))
+            pts = finite_number(p.get("points"))
             fg3a = finite_number(p.get("fg3a"))
             dnp = bool(p.get("didNotPlay")) or mins is None or mins <= 0
             if not dnp:
                 prof["playedMinutes"].append(mins)
+                if pts is not None:
+                    prof["playedPoints"].append(pts)
                 prof["playedFg3a"].append(fg3a if fg3a is not None else 0.0)
                 if in_last5:
                     prof["gamesInLast5"] += 1
@@ -217,8 +250,10 @@ def classify_team_absences(team_id, team_injury_snapshot, recent_games):
         key = pid if pid in profiles else alias_to_key.get(norm, pid or f"name:{norm}")
         prof = profiles.get(key)
         played_mins = prof["playedMinutes"] if prof else []
+        played_pts = prof["playedPoints"] if prof else []
         played_fg3a = prof["playedFg3a"] if prof else []
         avg_min = sum(played_mins) / len(played_mins) if played_mins else 0.0
+        avg_pts = sum(played_pts) / len(played_pts) if played_pts else None
         avg_3pa = sum(played_fg3a) / len(played_fg3a) if played_fg3a else 0.0
         g5 = prof["gamesInLast5"] if prof else 0
         played_last = prof["playedLastGame"] if prof else False
@@ -227,12 +262,14 @@ def classify_team_absences(team_id, team_injury_snapshot, recent_games):
             "id": pid or (prof["id"] if prof else ""),
             "name": entry.get("player") or (prof["name"] if prof else "Unknown"),
             "normName": norm,
+            "position": entry.get("position") or (prof["position"] if prof else ""),
             "status": status,
             "detail": entry.get("detail") or "",
             "gamesInLast5": g5,
             "playedLastGame": played_last,
             "recentAppearances": len(played_mins),
             "avgMinutes": round(avg_min, 2),
+            "avgPoints": round(avg_pts, 2) if avg_pts is not None else None,
             "avgFg3a": round(avg_3pa, 2),
         }
 
@@ -280,8 +317,8 @@ def classify_team_absences(team_id, team_injury_snapshot, recent_games):
     }
 
 
-def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absences):
-    """Evaluate target player status, Under-trap flag, and conservative minutes bump."""
+def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absences, player_position=None):
+    """Evaluate target player status, Under-trap flag, and position-aware conservative minutes bump."""
     pid = str(player_id or "")
     norm = normalize_name(player_name)
     by_id = (team_absences or {}).get("byId", {})
@@ -295,6 +332,10 @@ def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absenc
         if (not pid or t.get("id") != pid) and (not norm or t.get("normName") != norm)
     ]
     vacated_new_minutes = round(sum(t["avgMinutes"] for t in new_teammates), 2)
+    vacated_pos_minutes = round(
+        sum(t["avgMinutes"] * position_overlap(player_position, t.get("position")) for t in new_teammates),
+        2,
+    )
     vacated_new_3pa = round(sum(t["avgFg3a"] for t in new_teammates), 2)
 
     withhold = status in ("Out", "Doubtful")
@@ -315,7 +356,7 @@ def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absenc
     minutes_bump = 0.0
     if (
         not withhold
-        and vacated_new_minutes >= MIN_VACATED_NEW_FOR_BUMP
+        and vacated_pos_minutes >= MIN_VACATED_NEW_FOR_BUMP
         and base_min >= MIN_PLAYER_BASE_MINUTES
         and base_min < MINUTES_CEILING
     ):
@@ -324,7 +365,7 @@ def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absenc
             ACTIVE_ROTATION_FLOOR,
         )
         share = min(MAX_STARTER_SHARE, base_min / active_rot)
-        raw_bump = vacated_new_minutes * CAPTURE_MULTIPLIER * share
+        raw_bump = vacated_pos_minutes * CAPTURE_MULTIPLIER * share
         cap = MAX_BUMP_HEAVY_LOAD if base_min >= 36.0 else MAX_BUMP_STANDARD
         minutes_bump = round(min(cap, max(0.0, MINUTES_CEILING - base_min), raw_bump), 2)
 
@@ -354,11 +395,12 @@ def evaluate_injury_adjustment(player_id, player_name, base_minutes, team_absenc
         "minutesBump": minutes_bump,
         "adjustedMinutes": round(base_min + minutes_bump, 2),
         "vacatedNewMinutes": vacated_new_minutes,
+        "vacatedPositionMinutes": vacated_pos_minutes,
         "vacatedNew3pa": vacated_new_3pa,
         "newAbsenceUnderTrap": new_absence_under_trap,
         "trapReason": trap_reason,
         "newOutTeammates": [
-            {"name": t["name"], "avgMinutes": t["avgMinutes"], "gamesInLast5": t["gamesInLast5"]}
+            {"name": t["name"], "avgMinutes": t["avgMinutes"], "position": t.get("position", ""), "gamesInLast5": t["gamesInLast5"]}
             for t in new_teammates
         ],
         "ongoingOutCount": len((team_absences or {}).get("ongoingOut", [])),

@@ -88,14 +88,36 @@ class InjuryAdjustTests(unittest.TestCase):
         self.assertEqual(adj["playerStatus"], "Healthy")
         self.assertFalse(adj["withhold"])
         self.assertTrue(adj["newAbsenceUnderTrap"])
-        self.assertGreaterEqual(adj["minutesBump"], 2.5)
-        self.assertLessEqual(adj["minutesBump"], 5.0)
+        self.assertGreaterEqual(adj["minutesBump"], 1.0)
+        self.assertLessEqual(adj["minutesBump"], 2.0)
         self.assertEqual(adj["vacatedNewMinutes"], 34.0)
 
         pred = {"expectedMinutes": 32.0, "expectedThrees": 1.45, "distribution": "negative_binomial", "dispersion": 10.0}
         bumped = apply_injury_adjustment(pred, adj)
-        self.assertGreater(bumped["expectedMinutes"], 34.5)
+        self.assertGreater(bumped["expectedMinutes"], 33.0)
         self.assertGreater(bumped["expectedThrees"], pred["expectedThrees"])
+
+    def test_position_mismatch_blocks_center_out_from_bumping_guard(self):
+        absences = {
+            "officialSubmitted": True,
+            "activeRotationMinutes": 190.0,
+            "newOut": [
+                {"id": "10", "normName": "center a", "name": "Center A", "position": "C", "avgMinutes": 34.0, "avgFg3a": 3.0, "gamesInLast5": 4},
+                {"id": "11", "normName": "center b", "name": "Center B", "position": "C", "avgMinutes": 14.0, "avgFg3a": 0.0, "gamesInLast5": 3},
+            ],
+            "ongoingOut": [],
+            "questionable": [],
+            "doubtful": [],
+            "byId": {},
+            "byName": {},
+        }
+        guard_adj = evaluate_injury_adjustment("2", "Guard Wing", 29.0, absences, player_position="PG")
+        self.assertEqual(guard_adj["minutesBump"], 0.0)
+        self.assertTrue(guard_adj["newAbsenceUnderTrap"])
+
+        big_adj = evaluate_injury_adjustment("3", "Backup Big", 24.0, absences, player_position="C")
+        self.assertGreater(big_adj["minutesBump"], 1.0)
+        self.assertLessEqual(big_adj["minutesBump"], 2.0)
 
     def test_ongoing_absence_does_not_trigger_trap_or_double_count_bump(self):
         recent_games = [

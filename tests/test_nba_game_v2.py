@@ -38,7 +38,17 @@ class NbaGameV2Tests(unittest.TestCase):
         self.assertGreater(adj["homeInjuryPenalty"], 1.5)
         self.assertLessEqual(adj["homeInjuryPenalty"], 5.5)
         self.assertLess(adj["marginShift"], 0.0)
+        self.assertLess(adj["totalShift"], 0.0)
         self.assertTrue(adj["waitForOfficialReport"])
+
+        def_abs = {
+            "newOut": [{"name": "Defensive Wing", "avgMinutes": 29.0, "avgPoints": 9.5}],
+            "ongoingOut": [],
+            "questionable": [],
+        }
+        def_adj = game_injury_adjustment(def_abs, away_abs)
+        self.assertTrue(def_adj["defensiveAbsenceFlag"])
+        self.assertEqual(def_adj["totalShift"], 0.0)
 
     def test_calibrated_spread_total_and_win_probabilities_sum_to_one(self):
         probs = game_probabilities(proj_margin=6.0, proj_total=225.0, home_spread=-4.5, market_total=220.5)

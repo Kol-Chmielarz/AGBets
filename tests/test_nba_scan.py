@@ -197,8 +197,9 @@ class ScanGateTests(unittest.TestCase):
         self.assertEqual(res["kalshi"]["DET"]["yesAsk"], 0.65)
 
         v2_pred = {
-            "projHomePts": 118.0, "projAwayPts": 110.0, "projMargin": 8.0, "projTotal": 228.0,
-            "injuryAdj": {"waitForOfficialReport": False, "questionableStars": 0},
+            "projHomePts": 118.0, "projAwayPts": 110.0, "projMargin": 8.0, "projTotal": 228.0, "projPoss": 99.5,
+            "homeB2B": False, "awayB2B": False,
+            "injuryAdj": {"waitForOfficialReport": False, "questionableStars": 0, "defensiveAbsenceFlag": False},
         }
         res_v2 = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_pred)
         self.assertEqual(res_v2["v2Total"], 228.0)
@@ -206,6 +207,24 @@ class ScanGateTests(unittest.TestCase):
         self.assertGreater(res_v2["v2Probs"]["overProb"], 0.55)
         self.assertIn("DET", res_v2["kalshiEdge"])
         self.assertEqual(res_v2["spreadNote"], "research_only_injury_sensitive")
+
+        # Extreme >8.5 pt / >14% disagreement with Vegas total must be flagged, not auto-qualified
+        v2_extreme = {**v2_pred, "projTotal": 212.0}
+        res_ext = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_extreme)
+        self.assertFalse(res_ext["v2TotalQualified"])
+        self.assertIn("market_disagreement_audit", res_ext["v2TotalRejectReasons"])
+
+        # Blowout starter Over must be rejected if 6-minute blowout stress turns negative
+        logs_borderline = _logs(minutes=33.0, fg3a=7.0, fg3m=2.6, n=10)
+        healthy_abs = {"officialSubmitted": True, "activeRotationMinutes": 210.0, "newOut": [], "ongoingOut": [], "questionable": [], "doubtful": [], "byId": {}, "byName": {}}
+        healthy_adj = evaluate_injury_adjustment("5", "Blowout Starter", 33.0, healthy_abs)
+        prop_blow = {"athleteId": "5", "line": 2.5, "overOdds": 135, "underOdds": -165, "noVigOver": 0.40, "noVigUnder": 0.60}
+        res_blow = evaluate_player_prop(
+            {"id": "5", "name": "Blowout Starter", "team": "CHA", "teamId": "30", "gameId": "102", "matchup": "CHA @ BOS"},
+            prop_blow, logs_borderline, {}, 2027, "2026-12-02", healthy_adj, vegas_spread=12.5,
+        )
+        self.assertEqual(res_blow["status"], "REJECTED")
+        self.assertIn("blowout_starter_over", res_blow["rejectReasons"])
 
     def test_hardrock_enrichment_only_queries_qualified_games(self):
         class FakeStore:

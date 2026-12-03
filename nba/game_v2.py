@@ -86,6 +86,7 @@ def fit_efficiency_ratings(
             "aid": aid,
             "h_ortg": (hp / poss) * 100.0,
             "a_ortg": (ap / poss) * 100.0,
+            "total": hp + ap,
             "pace": pace,
             "w": w,
         })
@@ -96,6 +97,8 @@ def fit_efficiency_ratings(
     sum_w = sum(g["w"] for g in eligible)
     lg_ortg = sum(g["w"] * 0.5 * (g["h_ortg"] + g["a_ortg"]) for g in eligible) / sum_w
     lg_pace = sum(g["w"] * g["pace"] for g in eligible) / sum_w
+    weighted_actual_total = sum(g["w"] * g["total"] for g in eligible) / sum_w
+    ot_total_bias = round(weighted_actual_total - (2.0 * lg_pace * lg_ortg / 100.0), 4)
     raw_hca = sum(g["w"] * (g["h_ortg"] - g["a_ortg"]) for g in eligible) / sum_w
     # Shrink HCA toward NBA empirical ~2.4 pts/100 when sample is small
     hca = (sum_w * raw_hca + 25.0 * 2.4) / (sum_w + 25.0)
@@ -142,6 +145,7 @@ def fit_efficiency_ratings(
         "games": len(eligible),
         "lgOrtg": lg_ortg,
         "lgPace": lg_pace,
+        "otTotalBias": ot_total_bias,
         "hca": hca,
         "off": off_r,
         "def": def_r,
@@ -152,15 +156,15 @@ def fit_efficiency_ratings(
 def load_live_efficiency_ratings(target_day, extra_games=None, context_path=TEAM_CONTEXT_PATH):
     """Build current-season Adjusted Efficiency x Pace ratings strictly prior to target_day."""
     path = Path(context_path)
-    if not path.is_file():
-        return None
-    try:
-        tc = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
+    tc = None
+    if path.is_file():
+        try:
+            tc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            tc = None
     day_obj = date.fromisoformat(str(target_day)[:10])
     target_season = day_obj.year + (day_obj.month >= 9)
-    prior_games = [g for g in tc.get("records", []) if g.get("season") == target_season - 1]
+    prior_games = [g for g in (tc or {}).get("records", []) if g.get("season") == target_season - 1]
     prior_ratings = (
         fit_efficiency_ratings(prior_games, f"{target_season - 1}-09-01")
         if prior_games
@@ -168,13 +172,16 @@ def load_live_efficiency_ratings(target_day, extra_games=None, context_path=TEAM
     )
     by_id = {
         str(g["id"]): g
-        for g in tc.get("records", [])
+        for g in (tc or {}).get("records", [])
         if g.get("season") == target_season
     }
     for g in extra_games or []:
         if g and g.get("id"):
             by_id[str(g["id"])] = g
-    return fit_efficiency_ratings(list(by_id.values()), target_day, prior_ratings=prior_ratings)
+    if not by_id or (tc is None and len(by_id) < 40):
+        return None
+    prior_w = DEFAULT_PRIOR_W if prior_ratings is not None else 12.0
+    return fit_efficiency_ratings(list(by_id.values()), target_day, prior_ratings=prior_ratings, prior_w=prior_w)
 
 
 def game_injury_adjustment(home_absences, away_absences):
@@ -182,29 +189,37 @@ def game_injury_adjustment(home_absences, away_absences):
     def _team_shift(absences):
         new_out = (absences or {}).get("newOut", [])
         raw_impact = 0.0
+        scoring_impact = 0.0
+        def_specialist_out = False
         for p in new_out:
             mins = finite_number(p.get("avgMinutes")) or 0.0
             pts = finite_number(p.get("avgPoints"))
             if pts is not None:
                 imp = min(4.5, 0.08 * mins + 0.08 * pts)
+                if pts >= 15.0:
+                    scoring_impact += imp
+                elif mins >= 25.0 and pts < 14.0:
+                    def_specialist_out = True
             else:
                 imp = min(4.5, 0.11 * mins)
             raw_impact += imp
         # Backups absorb ~50% of vacated value; cap conservatively at 5.5 pts/team
         shift = min(5.5, 0.50 * raw_impact)
+        off_shift = min(5.5, 0.50 * scoring_impact)
         q_stars = sum(
             1 for q in (absences or {}).get("questionable", [])
             if (finite_number(q.get("avgMinutes")) or 0.0) >= 26.0
         )
-        return round(shift, 2), q_stars
+        return round(shift, 2), round(off_shift, 2), q_stars, def_specialist_out
 
-    home_loss, home_q_stars = _team_shift(home_absences)
-    away_loss, away_q_stars = _team_shift(away_absences)
+    home_loss, home_off_loss, home_q_stars, home_def_out = _team_shift(home_absences)
+    away_loss, away_off_loss, away_q_stars, away_def_out = _team_shift(away_absences)
     return {
         "homeInjuryPenalty": home_loss,
         "awayInjuryPenalty": away_loss,
         "marginShift": round(away_loss - home_loss, 2),
-        "totalShift": round(-min(4.0, 0.25 * (home_loss + away_loss)), 2),
+        "totalShift": round(-min(3.5, 0.25 * (home_off_loss + away_off_loss)), 2),
+        "defensiveAbsenceFlag": bool(home_def_out or away_def_out),
         "questionableStars": home_q_stars + away_q_stars,
         "waitForOfficialReport": (home_q_stars + away_q_stars) >= 2,
     }
@@ -239,7 +254,7 @@ def predict_game_v2(
     h_pts = proj_poss * h_ortg / 100.0
     a_pts = proj_poss * a_ortg / 100.0
     margin = (h_pts - a_pts) + b2b_margin_pen * (int(bool(away_b2b)) - int(bool(home_b2b)))
-    total = (h_pts + a_pts) + b2b_total_pen * (int(bool(home_b2b)) + int(bool(away_b2b)))
+    total = (h_pts + a_pts) + ratings.get("otTotalBias", 0.0) + b2b_total_pen * (int(bool(home_b2b)) + int(bool(away_b2b)))
 
     if injury_adj:
         margin += injury_adj.get("marginShift", 0.0)
@@ -251,6 +266,8 @@ def predict_game_v2(
         "projMargin": round(margin, 2),
         "projTotal": round(total, 2),
         "projPoss": round(proj_poss, 2),
+        "homeB2B": bool(home_b2b),
+        "awayB2B": bool(away_b2b),
         "homeNetRtg": round(ratings["off"][hid] - ratings["def"][hid], 2),
         "awayNetRtg": round(ratings["off"][aid] - ratings["def"][aid], 2),
         "injuryAdj": injury_adj,

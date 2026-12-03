@@ -35,7 +35,7 @@ from nba.model_v3_context import DEFAULT_LEAGUE_3PA, apply_context_adjustment
 from nba.models import ORIGINAL_ID, market_probabilities, predict as base_predict
 from nba.odds import BASE as ODDS_BASE, normalize as normalize_team_name
 from nba.prediction import PredictionService
-from nba.providers import BASE, CUP_FINALS, ProviderService, aggregate_team_games, completed_before, parse_injuries, parse_team_game, season_for, validated_rest_context
+from nba.providers import BASE, CUP_FINALS, WEB, ProviderService, aggregate_team_games, completed_before, parse_injuries, parse_player_logs, parse_team_game, season_for, validated_rest_context
 from nba.storage import Store
 from nba.util import finite_number, game_day
 
@@ -220,6 +220,10 @@ def evaluate_player_prop(
             rejects.append("fails_consensus_edge")
         if side == "under" and inj_adjustment.get("newAbsenceUnderTrap"):
             rejects.append("new_absence_under_trap")
+        if side == "over" and v3_adj.get("blowoutRisk"):
+            blowout_stress = _stress_edge(v3_adj, line, side, implied, max(6.0, stress_minutes))
+            if blowout_stress < 0.0:
+                rejects.append("blowout_starter_over")
         if stress_edges["adjV3"] < -0.02:
             rejects.append("fails_minutes_stress")
         if odds < max_juice:
@@ -365,21 +369,36 @@ def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_a
         v2_total_lean = None
         v2_total_edge = None
         v2_total_qualified = False
+        v2_total_rejects = []
         if dk_total is not None and "overProb" in probs:
             settled = max(1e-6, 1.0 - probs.get("totalPushProb", 0.0))
             ov_e = probs["overProb"] / settled - GAME_STANDARD_IMPLIED
             un_e = probs["underProb"] / settled - GAME_STANDARD_IMPLIED
             if ov_e >= un_e:
+                v2_total_side = "over"
                 v2_total_lean = f"Over {dk_total:g}"
                 v2_total_edge = round(ov_e, 4)
             else:
+                v2_total_side = "under"
                 v2_total_lean = f"Under {dk_total:g}"
                 v2_total_edge = round(un_e, 4)
-            v2_total_qualified = bool(
-                v2_total_edge >= 0.03
-                and not inj_info.get("waitForOfficialReport")
-                and not result["injuryChaosFlag"]
-            )
+            total_gap_pts = abs(v2_pred["projTotal"] - dk_total)
+            if v2_total_edge < 0.05:
+                v2_total_rejects.append("below_min_edge_5pct")
+            if v2_total_edge > 0.14 or total_gap_pts > 8.5:
+                v2_total_rejects.append("market_disagreement_audit")
+            if proj_total is not None:
+                if (v2_total_side == "over" and proj_total <= dk_total) or (v2_total_side == "under" and proj_total >= dk_total):
+                    v2_total_rejects.append("no_l10_consensus")
+            if v2_total_side == "under" and v2_pred.get("homeB2B") and v2_pred.get("awayB2B") and (v2_pred.get("projPoss") or 0.0) >= 101.0:
+                v2_total_rejects.append("fast_double_b2b_under")
+            if v2_total_side == "under" and inj_info.get("defensiveAbsenceFlag"):
+                v2_total_rejects.append("defensive_specialist_out")
+            if inj_info.get("waitForOfficialReport"):
+                v2_total_rejects.append("wait_for_official_report")
+            if result["injuryChaosFlag"]:
+                v2_total_rejects.append("injury_chaos")
+            v2_total_qualified = len(v2_total_rejects) == 0
         kalshi_edge = {}
         if "homeWinProb" in probs:
             h_q = kalshi_quotes.get(home_abbr)
@@ -398,6 +417,7 @@ def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_a
             "v2TotalLean": v2_total_lean,
             "v2TotalEdge": v2_total_edge,
             "v2TotalQualified": v2_total_qualified,
+            "v2TotalRejectReasons": v2_total_rejects,
             "kalshiEdge": kalshi_edge,
             "spreadNote": "research_only_injury_sensitive",
         })
@@ -604,7 +624,20 @@ def run_scan(
         home_abs = classify_team_absences(home_id, team_injury_snapshots.get(home_id), home_recent)
         away_abs = classify_team_absences(away_id, team_injury_snapshots.get(away_id), away_recent)
 
-        ratings = load_live_efficiency_ratings(day, extra_games=home_norm + away_norm)
+        cached_norm_games = list(home_norm) + list(away_norm)
+        if not (ROOT / "data" / "history" / "team_context.json").is_file():
+            try:
+                with store.connect() as db:
+                    for row in db.execute("SELECT payload FROM cache WHERE source='ESPN completed box score'").fetchall():
+                        try:
+                            n_g = normalize_summary(json.loads(row["payload"]), expected_season=season)
+                            if n_g and n_g.get("id") and str(n_g.get("day") or "") < day:
+                                cached_norm_games.append(n_g)
+                        except (CollectionError, ValueError, KeyError, TypeError):
+                            pass
+            except Exception:
+                pass
+        ratings = load_live_efficiency_ratings(day, extra_games=cached_norm_games)
         g_inj = game_injury_adjustment(home_abs, away_abs)
         v2_pred = predict_game_v2(
             ratings, home_id, away_id,
@@ -630,33 +663,50 @@ def run_scan(
         for prop in free_props["props"]:
             aid = prop["athleteId"]
             if aid in home_roster:
-                side_info = (home_roster[aid]["name"], home_abbr, home_id, home_abs, away_ctx, pickcenter.get("homeSpread") if pickcenter else None)
+                side_info = (home_roster[aid]["name"], home_roster[aid].get("position") or "", home_abbr, home_id, home_abs, away_ctx, pickcenter.get("homeSpread") if pickcenter else None)
             elif aid in away_roster:
                 opp_spread = -(pickcenter["homeSpread"]) if pickcenter and pickcenter.get("homeSpread") is not None else None
-                side_info = (away_roster[aid]["name"], away_abbr, away_id, away_abs, home_ctx, opp_spread)
+                side_info = (away_roster[aid]["name"], away_roster[aid].get("position") or "", away_abbr, away_id, away_abs, home_ctx, opp_spread)
             else:
                 continue
             prop_tasks.append((prop, side_info))
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            logs_list = list(pool.map(lambda item: providers.player_logs(item[0]["athleteId"], season), prop_tasks))
+        def _fetch_logs_and_priors(item):
+            aid = item[0]["athleteId"]
+            cur = providers.player_logs(aid, season)
+            p_seasons = prior_map.get(aid)
+            if not p_seasons:
+                p_seasons = {}
+                for ps in (season - 1, season - 2):
+                    env = _retry_fetch(store, f"{WEB}/athletes/{aid}/gamelog?season={ps}", ttl=86400, source="ESPN player game log")
+                    data = env.get("data") or {}
+                    rep = next((f.get("value") for f in data.get("filters", []) if f.get("name") == "season"), None)
+                    if rep is None or str(rep) == str(ps):
+                        pg = [r for r in parse_player_logs(data) if r.get("seasonType") == f"{ps - 1}-{str(ps)[-2:]} Regular Season"]
+                        if pg:
+                            p_seasons[ps] = pg
+            return cur, p_seasons
 
-        for (prop, (pname, pteam, ptid, pabs, opp_ctx, vegas_spread)), player_logs in zip(prop_tasks, logs_list):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            logs_list = list(pool.map(_fetch_logs_and_priors, prop_tasks))
+
+        for (prop, (pname, ppos, pteam, ptid, pabs, opp_ctx, vegas_spread)), (player_logs, player_priors) in zip(prop_tasks, logs_list):
             if player_logs["player"].get("name"):
                 pname = player_logs["player"]["name"]
-            # Estimate base minutes cleanly first using EWMA if logs exist so injury evaluation can use it
+            if not ppos and player_logs["player"].get("position"):
+                ppos = player_logs["player"]["position"]
             elig = _eligible_player_games(player_logs["games"], season, target_day)
             if len(elig) < 5:
                 continue
-            v3_raw = predict_v3(elig, prior_map.get(prop["athleteId"], {}), season, m0=150.0, p0=100.0, dist=10)
+            v3_raw = predict_v3(elig, player_priors, season, m0=150.0, p0=100.0, dist=10)
             if v3_raw is None:
                 continue
-            inj_adj = evaluate_injury_adjustment(prop["athleteId"], pname, v3_raw["expectedMinutes"], pabs)
+            inj_adj = evaluate_injury_adjustment(prop["athleteId"], pname, v3_raw["expectedMinutes"], pabs, player_position=ppos)
             evaluated = evaluate_player_prop(
                 {"id": prop["athleteId"], "name": pname, "team": pteam, "teamId": ptid, "gameId": gid, "matchup": matchup_label},
                 prop,
                 player_logs["games"],
-                prior_map.get(prop["athleteId"], {}),
+                player_priors,
                 season,
                 target_day,
                 inj_adj,
