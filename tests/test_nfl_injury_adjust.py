@@ -112,6 +112,26 @@ class NflInjuryAdjustTests(unittest.TestCase):
         adj_id = evaluate_nfl_injury_adjustment("00-0038134", "K. Walker", "RB", "rushing_yards", 14.0, kc_abs)
         self.assertEqual(adj_id["playerStatus"], "Questionable")
 
+    def test_roster_reserves_catches_recent_ir_wr_without_inflating_ol_count(self):
+        # WR1 played 2 of LA's last 4 games (15.5 tgt/gm) and is on roster RES, missing from ESPN's 25-item feed.
+        recent = [
+            {"date": "2026-11-26", "player_id": "wr2", "name": "Konata Mumpfield", "position": "WR", "stats": {"targets": 5.0}, "usage": {"offense_pct": 0.90}},
+            {"date": "2026-11-15", "player_id": "wr2", "name": "Konata Mumpfield", "position": "WR", "stats": {"targets": 4.0}, "usage": {"offense_pct": 0.63}},
+            {"date": "2026-11-08", "player_id": "wr1", "name": "Puka Nacua", "position": "WR", "stats": {"targets": 19.0}, "usage": {"offense_pct": 0.93}},
+            {"date": "2026-11-01", "player_id": "wr1", "name": "Puka Nacua", "position": "WR", "stats": {"targets": 12.0}, "usage": {"offense_pct": 0.96}},
+        ]
+        reserves = [
+            {"team": "LA", "full_name": "Puka Nacua", "position": "WR", "status": "RES", "gsis_id": "wr1"},
+            {"team": "LA", "full_name": "Preseason OL", "position": "OL", "status": "RES", "gsis_id": "ol_old"},
+            {"team": "LA", "full_name": "Long Term WR", "position": "WR", "status": "RES", "gsis_id": "wr_old"},
+        ]
+        by_team = load_nfl_team_injuries(espn_injuries=[], teams=["LA"], roster_reserves=reserves)
+        la_abs = classify_nfl_team_absences("LA", by_team["LA"], recent)
+        self.assertEqual(la_abs["olOutCount"], 0)
+        self.assertEqual([r["player"] for r in la_abs["newOutWrTe"]], ["Puka Nacua"])
+        adj = evaluate_nfl_injury_adjustment("wr2", "Konata Mumpfield", "WR", "receptions", 3.5, la_abs)
+        self.assertTrue(adj["newAbsenceUnderTrap"])
+
 
 if __name__ == "__main__":
     unittest.main()

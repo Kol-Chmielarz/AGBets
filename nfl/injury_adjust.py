@@ -87,8 +87,8 @@ def _norm_status(value):
     return str(value or "Unknown").strip() or "Unknown"
 
 
-def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None, espn_to_gsis=None):
-    """Merge official NFL injury entries (preferred when present) with live ESPN injuries per team."""
+def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None, espn_to_gsis=None, roster_reserves=None):
+    """Merge official NFL injury entries (preferred when present), live ESPN injuries, and roster IR/SUS skill players."""
     wanted = {_resolve_team(t) for t in teams} if teams is not None else None
     espn_to_gsis = espn_to_gsis or {}
     merged = defaultdict(dict)
@@ -104,6 +104,42 @@ def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None
             if base_pk and base_person_key(rec.get("player")) == base_pk:
                 return existing_k
         return pk
+
+    # Seed skill/QB players on Reserve/IR/Suspended from current-season roster so players who
+    # fell off ESPN's 25-item /injuries feed (e.g. recent multi-week IR/SUS) are still caught.
+    # OL reserve rows are excluded here so preseason IR linemen do not inflate active olOutCount.
+    skill_or_qb = RB_POSITIONS | WRTE_POSITIONS | QB_POSITIONS
+    for item in roster_reserves or []:
+        if not isinstance(item, dict):
+            continue
+        status_code = str(item.get("status") or "").strip().upper()
+        if status_code not in {"RES", "SUS", "PUP", "NFI"}:
+            continue
+        pos = str(item.get("position") or "").upper()
+        if pos not in skill_or_qb:
+            continue
+        t = _resolve_team(item.get("team"))
+        if not t or (wanted is not None and t not in wanted):
+            continue
+        name = item.get("full_name") or item.get("football_name") or item.get("player") or item.get("name") or ""
+        pk = person_key(name)
+        if not pk:
+            continue
+        espn_id = str(item.get("espn_id") or "").strip()
+        if espn_id.endswith(".0"):
+            espn_id = espn_id[:-2]
+        pid = str(item.get("gsis_id") or item.get("player_id") or espn_to_gsis.get(espn_id) or "")
+        merged[t][pk] = {
+            "player": name,
+            "personKey": pk,
+            "playerId": pid,
+            "espnId": espn_id,
+            "team": t,
+            "position": pos,
+            "status": "Out",
+            "detail": f"Roster {status_code}",
+            "source": "roster_reserve",
+        }
 
     for item in _iter_espn_entries(espn_injuries):
         t = _resolve_team(item.get("team") or item.get("team_abbr") or item.get("team_info"))
@@ -123,15 +159,17 @@ def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None
             continue
         raw_pid = str(item.get("gsis_id") or item.get("player_id") or item.get("playerId") or "")
         pid = raw_pid or str(espn_to_gsis.get(espn_id) or espn_id)
+        slot_key = _find_existing_key(merged[t], pk, base_person_key(name), pid, espn_id)
+        prev = merged[t].pop(slot_key, {})
         merged[t][pk] = {
             "player": name,
             "personKey": pk,
-            "playerId": pid,
-            "espnId": espn_id,
+            "playerId": pid or prev.get("playerId") or "",
+            "espnId": espn_id or prev.get("espnId") or "",
             "team": t,
-            "position": pos,
+            "position": pos or prev.get("position") or "",
             "status": _norm_status(item.get("status")),
-            "detail": item.get("description") or item.get("detail") or item.get("comment") or "",
+            "detail": item.get("description") or item.get("detail") or item.get("comment") or prev.get("detail") or "",
             "source": "espn",
         }
 

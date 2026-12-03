@@ -385,11 +385,16 @@ def run_scan(
         for side in ("home", "away")
         if (g.get(side) or {}).get("abbreviation")
     ]
+    roster_reserves = [
+        r for r in (dataset.get("player_ids") or {}).values()
+        if isinstance(r, dict) and str(r.get("season") or resolved_season) == str(resolved_season)
+    ]
     team_inj_map = load_nfl_team_injuries(
         espn_injuries=inj_data,
         official_entries=official_entries,
         teams=all_teams,
         espn_to_gsis=espn_to_gsis,
+        roster_reserves=roster_reserves,
     )
 
     rows_by_team = defaultdict(list)
