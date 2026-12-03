@@ -8,11 +8,27 @@ Personal NBA sports betting model and unit ledger built around free public data 
 
 ## NBA Straight Bets (Unit Ledger)
 
-*Last updated: December 2, 2026 (model straight bets only — parlays and extras excluded).*
+*Last updated: December 3, 2026 (model straight bets only — parlays and extras excluded).*
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
-| **7–3** | **70.0%** | `9.75u` | **+4.28u** | **+43.9%** | `0` |
+| **11–10** | **52.4%** | `19.50u` | **+1.23u** | **+6.3%** | `0` |
+
+### `2026-12-02` · NBA (`4–7`, `-3.05u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `CHA @ BOS` | Sam Hauser Over 1.5 3PM | `-110` | `1.00u` | **Win** | `+0.91u` | `3/8` 3PT, `19m` (`CHA 99–105 BOS`) |
+| `IND @ ATL` | Jalen Johnson Under 1.5 3PM | `-135` | `1.00u` | **Win** | `+0.74u` | `1/4` 3PT, `34m` (`IND 127–119 ATL`) |
+| `BKN @ OKC` | Nets–Thunder Over 223.5 | `-105` | `0.75u` | **Win** | `+0.71u` | `230` total pts (`BKN 119–111 OKC`) |
+| `NY @ MIL` | Landry Shamet Over 1.5 3PM | `-170` | `1.00u` | **Win** | `+0.59u` | `2/5` 3PT, `28m` (`NY 103–114 MIL`) |
+| `CHA @ BOS` | Naz Reid Over 2.5 3PM | `+140` | `0.75u` | **Loss** | `-0.75u` | `1/4` 3PT, `32m` (`CHA 99–105 BOS`) |
+| `ORL @ DAL` | Anthony Black Over 1.5 3PM | `+155` | `0.75u` | **Loss** | `-0.75u` | `0/3` 3PT, `32m` (`ORL 104–96 DAL`) |
+| `IND @ ATL` | Pacers–Hawks Under 227.5 | `-110` | `0.75u` | **Loss** | `-0.75u` | `246` total pts (`IND 127–119 ATL`) |
+| `LAL @ NO` | Lakers–Pelicans Under 230.5 | `-110` | `0.75u` | **Loss** | `-0.75u` | `252` total pts (`LAL 129–123 NO`) |
+| `CHA @ BOS` | Hornets–Celtics Over 205.5 | `-110` | `1.00u` | **Loss** | `-1.00u` | `204` total pts (`CHA 99–105 BOS`) |
+| `TOR @ SA` | Julian Champagnie Over 2.5 3PM | `+110` | `1.00u` | **Loss** | `-1.00u` | `0/5` 3PT, `28m` (`TOR 109–120 SA`) |
+| `LAL @ NO` | Jordan Poole Over 1.5 3PM | `-115` | `1.00u` | **Loss** | `-1.00u` | `1/3` 3PT, `19m` (`LAL 129–123 NO`) |
 
 ### `2026-12-01` · NBA (`5–2`, `+3.37u`)
 
