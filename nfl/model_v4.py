@@ -579,7 +579,12 @@ def run(data_dir=None, advanced_dir=None, overlay_path=None, out_dir=None, as_of
 
         dev_2025 = [r for r in rows if r["season"] == 2025]
         var_model_dev = fit_variance_curve([r["predictions"][selected] for r in dev], [r["actual"] for r in dev], market)
-        families = ["scaled_empirical", "gamma"] if market in YARDS_MARKETS else ["scaled_empirical", "negative_binomial"]
+        if market == "receiving_yards":
+            families = ["gamma"]
+        elif market in YARDS_MARKETS:
+            families = ["scaled_empirical", "gamma"]
+        else:
+            families = ["scaled_empirical", "negative_binomial"]
         fam_val_scores = {f: _eval_prob_family(val, selected, var_model_dev, f) for f in families}
         best_family = min(families, key=lambda f: (fam_val_scores[f]["logLoss"], fam_val_scores[f]["brier"]))
 

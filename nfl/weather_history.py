@@ -191,7 +191,7 @@ def classify_target_condition(game, live_weather=None, hist_weather=None):
         rt = (live_weather or {}).get("roof_type") or classify_roof(
             {"fullName": (game or {}).get("stadium")}, (game or {}).get("home_team")
         )
-        is_indoor = rt == "dome"
+        is_indoor = rt in ("dome", "retractable")
 
     if is_indoor:
         return "indoor"

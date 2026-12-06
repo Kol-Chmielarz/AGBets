@@ -45,7 +45,7 @@ def classify_roof(venue, home_abbr=None):
 
 
 def weather_flags(forecast, roof_type):
-    if not forecast or roof_type == "dome":
+    if not forecast or roof_type in ("dome", "retractable"):
         return []
     vals = forecast.get("values") or {}
     flags = []
