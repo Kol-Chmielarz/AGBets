@@ -8,11 +8,18 @@ Personal NBA sports betting model and unit ledger built around free public data 
 
 ## NBA Straight Bets (Unit Ledger)
 
-*Last updated: December 3, 2026 (model straight bets only — parlays and extras excluded).*
+*Last updated: December 6, 2026 (model straight bets only — parlays and extras excluded).*
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
-| **11–10** | **52.4%** | `19.50u` | **+1.23u** | **+6.3%** | `0` |
+| **12–11** | **52.2%** | `21.00u` | **+1.23u** | **+5.9%** | `0` |
+
+### `2026-12-04` · NBA (`1–1`, `0.00u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `PHI @ ATL` | Hawks ML | `+100` | `0.75u` | **Win** | `+0.75u` | `PHI 98–107 ATL` (`+9` win) |
+| `SA @ DAL` | Julian Champagnie Over 2.5 3PM | `+120` | `0.75u` | **Loss** | `-0.75u` | `2/5` 3PT, `21m` (`SA 129–122 DAL`) |
 
 ### `2026-12-02` · NBA (`4–7`, `-3.05u`)
 
