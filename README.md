@@ -8,11 +8,20 @@ Personal NBA sports betting model and unit ledger built around free public data 
 
 ## NBA Straight Bets (Unit Ledger)
 
-*Last updated: December 6, 2026 (model straight bets only — parlays and extras excluded).*
+*Last updated: December 7, 2026 (model straight bets only — parlays and extras excluded).*
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
-| **12–11** | **52.2%** | `21.00u` | **+1.23u** | **+5.9%** | `0` |
+| **12–11** | **52.2%** | `21.00u` | **+1.23u** | **+5.9%** | `4 (3.25u)` |
+
+### `2026-12-07` · NBA (Pending · `3.25u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `CHA @ TOR` | Hornets–Raptors Over 206 | `-110` | `1.00u` | **Pending** | `—` | Tip `7:30 PM ET` (`v2 216.1` / `L10 220.6`) |
+| `GS @ NO` | Warriors–Pelicans Under 234.5 | `-110` | `0.75u` | **Pending** | `—` | Tip `8:00 PM ET` (`v2 223.9` / `L10 219.1`; Curry Q) |
+| `MIA @ IND` | Heat–Pacers Under 234.5 | `-110` | `0.75u` | **Pending** | `—` | Tip `7:00 PM ET` (`v2 231.7` / `L10 232.8`; Giannis Out) |
+| `CHA @ TOR` | Collin Murray-Boyles Over 0.5 3PM | `+194` | `0.75u` | **Pending** | `—` | Tip `7:30 PM ET` (`AdjV3 +6.1%`, `0.53` exp 3PM; DK ref odds) |
 
 ### `2026-12-04` · NBA (`1–1`, `0.00u`)
 
