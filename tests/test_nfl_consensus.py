@@ -89,6 +89,9 @@ class NFLConsensusAndEnvTests(unittest.TestCase):
         fc = {"values": {"wind_speed_10m": 18, "wind_gusts_10m": 28, "precipitation_probability": 70, "precipitation": 0.05, "temperature_2m": 28}}
         self.assertEqual(weather_flags(fc, "dome"), [])
         self.assertEqual(weather_flags(fc, "outdoors"), ["high_wind", "precipitation", "cold"])
+        self.assertEqual(weather_flags({"values": {"wind_speed_10m": 12, "wind_gusts_10m": 29}}, "outdoors"), [])
+        self.assertEqual(weather_flags({"values": {"wind_speed_10m": 12, "wind_gusts_10m": 30}}, "outdoors"), ["high_wind"])
+        self.assertEqual(weather_flags({"values": {"wind_speed_10m": 15, "wind_gusts_10m": 20}}, "outdoors"), ["high_wind"])
 
 
 if __name__ == "__main__":

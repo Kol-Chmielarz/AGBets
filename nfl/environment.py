@@ -54,7 +54,7 @@ def weather_flags(forecast, roof_type):
     precip_prob = vals.get("precipitation_probability")
     precip = vals.get("precipitation")
     temp = vals.get("temperature_2m")
-    if (wind is not None and wind >= 15) or (gusts is not None and gusts >= 25):
+    if (wind is not None and wind >= 15) or (gusts is not None and gusts >= 30):
         flags.append("high_wind")
     if (precip_prob is not None and precip_prob >= 50) or (precip is not None and precip > 0.02):
         flags.append("precipitation")
