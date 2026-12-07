@@ -8,11 +8,24 @@ Personal NFL sports betting model and unit ledger built around free public data 
 
 ## NFL Straight Bets (Unit Ledger)
 
-*Last updated: December 2, 2026 (model straight bets only — parlays and extras excluded).*
+*Last updated: December 7, 2026 (model straight bets only — parlays and extras excluded; Week 13 tracked at $15 = 1.00u).*
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
-| **5–5** | **50.0%** | `9.00u` | **-0.89u** | **-9.8%** | `0` |
+| **10–8** | **55.6%** | `16.67u` | **+0.31u** | **+1.9%** | `0` |
+
+### `2026-12-06` · NFL Week 13 (`5–3`, `+1.20u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `CIN @ CLE` | Mike Gesicki Under 2.5 Receptions | `-110` | `1.00u` | **Win** | `+0.91u` | `1` rec / `1` tgt, `12` yds (`CIN 10–27 CLE`) |
+| `PHI @ ARI` | Joe Milton III Under 18.5 Pass Completions | `-120` | `1.00u` | **Win** | `+0.83u` | `15/28`, `155` yds (`PHI 38–39 ARI`) |
+| `PHI @ ARI` | Simi Fehoko Under 2.5 Receptions | `-125` | `1.00u` | **Win** | `+0.80u` | `1` rec / `1` tgt, `6` yds (`PHI 38–39 ARI`) |
+| `JAX @ CHI` | Josh Cameron Under 3.5 Receptions | `-130` | `1.00u` | **Win** | `+0.77u` | `2` rec / `6` tgt, `15` yds (`JAX 9–27 CHI`) |
+| `JAX @ CHI` | Luther Burden III Under 56.5 Rec Yds | `-115` | `0.83u` | **Win** | `+0.72u` | `5` rec / `6` tgt, `35` yds (`JAX 9–27 CHI`) |
+| `CIN @ CLE` | Joe Burrow Under 22.5 Pass Completions | `-125` | `0.83u` | **Loss** | `-0.83u` | `24/46`, `306` yds (`CIN 10–27 CLE`) |
+| `GB @ NO` | Matthew Golden Under 71.5 Rec Yds | `-115` | `1.00u` | **Loss** | `-1.00u` | `6` rec / `9` tgt, `136` yds, `1` TD (`GB 33–20 NO`) |
+| `CAR @ MIN` | T.J. Hockenson Under 46.5 Rec Yds | `-110` | `1.00u` | **Loss** | `-1.00u` | `4` rec / `4` tgt, `68` yds (`CAR 17–30 MIN`) |
 
 ### `2026-11-29` · NFL Week 12 (`5–5`, `-0.89u`)
 
