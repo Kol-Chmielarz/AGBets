@@ -51,6 +51,21 @@ class NflGameV2Tests(unittest.TestCase):
         self.assertGreater(p["spreadPushProb"], 0.0)
         self.assertGreater(p["totalPushProb"], 0.0)
 
+    def test_fit_ratings_downweights_mismatched_qb_offensive_games(self):
+        games = [
+            {"game_id": "g1", "season": 2026, "week": 1, "gameday": "2026-09-10", "home_team": "SEA", "away_team": "LV",
+             "home_score": 35.0, "away_score": 14.0, "home_actual_qb_id": "qb_starter", "away_actual_qb_id": "qb_lv"},
+            {"game_id": "g2", "season": 2026, "week": 2, "gameday": "2026-09-17", "home_team": "SEA", "away_team": "LV",
+             "home_score": 34.0, "away_score": 14.0, "home_actual_qb_id": "qb_starter", "away_actual_qb_id": "qb_lv"},
+            {"game_id": "g3", "season": 2026, "week": 3, "gameday": "2026-09-24", "home_team": "SEA", "away_team": "LV",
+             "home_score": 6.0, "away_score": 14.0, "home_actual_qb_id": "qb_backup", "away_actual_qb_id": "qb_lv"},
+            {"game_id": "g4", "season": 2026, "week": 4, "gameday": "2026-10-01", "home_team": "SEA", "away_team": "LV",
+             "home_score": 7.0, "away_score": 14.0, "home_actual_qb_id": "qb_backup", "away_actual_qb_id": "qb_lv"},
+        ]
+        r_starter = fit_nfl_team_ratings(games, {}, 2026, "2026-10-10", expected_qbs={"SEA": "qb_starter", "LV": "qb_lv"})
+        r_backup = fit_nfl_team_ratings(games, {}, 2026, "2026-10-10", expected_qbs={"SEA": "qb_backup", "LV": "qb_lv"})
+        self.assertGreater(r_starter["off"]["SEA"], r_backup["off"]["SEA"])
+
 
 if __name__ == "__main__":
     unittest.main()

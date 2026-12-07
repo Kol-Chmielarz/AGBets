@@ -61,6 +61,36 @@ class NflFeaturesV4Tests(unittest.TestCase):
         self.assertAlmostEqual(env["vegas_team_spread"], -3.5)
         self.assertAlmostEqual(env["qb_prior_rush_ypg"], 52.0)
 
+    def test_qb_map_overrides_stale_schedule_and_similarity_weights(self):
+        from nfl.features_v4 import build_team_game_qb_map, is_backup_qb_before, qb_similarity_weight
+
+        rows = [
+            {"event_id": "2026_03_WAS_SEA", "team": "SEA", "player_id": "qb_starter", "pos_bucket": "QB",
+             "stats": {"passing_attempts": 35.0, "passing_yards": 310.0}},
+            {"event_id": "2026_09_ARI_SEA", "team": "SEA", "player_id": "qb_backup", "pos_bucket": "QB",
+             "stats": {"passing_attempts": 28.0, "passing_yards": 175.0}},
+            {"event_id": "2026_01_NE_SEA", "team": "SEA", "player_id": "qb_starter", "pos_bucket": "QB",
+             "stats": {"passing_attempts": 2.0, "passing_yards": 13.0}},
+            {"event_id": "2026_01_NE_SEA", "team": "SEA", "player_id": "qb_backup", "pos_bucket": "QB",
+             "stats": {"passing_attempts": 22.0, "passing_yards": 187.0}},
+        ]
+        games = {
+            "2026_03_WAS_SEA": {"season": "2026", "gameday": "2026-09-20", "home_team": "SEA", "away_team": "WAS", "home_qb_id": "qb_backup"},
+            "2026_09_ARI_SEA": {"season": "2026", "gameday": "2026-11-01", "home_team": "SEA", "away_team": "ARI", "home_qb_id": "qb_backup"},
+            "2026_01_NE_SEA": {"season": "2026", "gameday": "2026-09-06", "home_team": "SEA", "away_team": "NE", "home_qb_id": "qb_starter"},
+        }
+        qmap = build_team_game_qb_map(rows, games)
+        self.assertEqual(qmap[("2026_03_WAS_SEA", "SEA")], "qb_starter")
+        self.assertEqual(qmap[("2026_01_NE_SEA", "SEA")], "qb_backup")
+        self.assertTrue(is_backup_qb_before(qmap, games, "SEA", "qb_starter", 2026, "2026-11-15"))
+        self.assertFalse(is_backup_qb_before(qmap, games, "SEA", "qb_backup", 2026, "2026-11-15"))
+
+        self.assertEqual(qb_similarity_weight({"game_qb_id": "qb_starter"}, "qb_starter", "receptions", False), 1.0)
+        self.assertEqual(qb_similarity_weight({"game_qb_id": "qb_backup"}, "qb_starter", "receptions", False), 0.40)
+        self.assertEqual(qb_similarity_weight({"game_qb_id": "qb_backup"}, "qb_backup", "receptions", True), 1.35)
+        self.assertEqual(qb_similarity_weight({"qb_is_primary_passer": True}, "qb_starter", "completions"), 1.0)
+        self.assertEqual(qb_similarity_weight({"qb_is_primary_passer": False}, "qb_starter", "completions"), 0.15)
+
 
 if __name__ == "__main__":
     unittest.main()

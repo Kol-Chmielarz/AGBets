@@ -15,12 +15,17 @@ import statistics
 
 from nfl.analytics import american_to_decimal, implied_probability, no_vig_probabilities
 from nfl.features_v4 import (
+    QB_PASSING_MARKETS,
     PositionDefenseIndex,
     QbProfileIndex,
+    build_team_game_qb_map,
     game_env_v4,
+    is_backup_qb_before,
     load_rich_nfl_data,
     ngs_features_before,
     normalize_pos_bucket,
+    qb_similarity_weight,
+    resolve_target_qb,
 )
 from nfl.model import SPECS, game_day, num
 from nfl.model_v2 import (
@@ -160,8 +165,17 @@ def _ewma(values, half_life=5.0, weights_mult=None):
     return sum(w * v for w, v in zip(weights, values)) / total_w if total_w > 0 else None
 
 
-def anchored_prior(history, stat_key, target_season, k0=4.0, target_condition=None, market=None):
-    """Smooth multi-window + prior-season shrinkage anchor weighted by dome/weather condition similarity."""
+def anchored_prior(
+    history,
+    stat_key,
+    target_season,
+    k0=4.0,
+    target_condition=None,
+    market=None,
+    target_qb_id=None,
+    target_qb_is_backup=False,
+):
+    """Smooth multi-window + prior-season shrinkage anchor weighted by weather and QB-situation similarity."""
     all_items = []
     cur_items = []
     prev_items = []
@@ -175,12 +189,18 @@ def anchored_prior(history, stat_key, target_season, k0=4.0, target_condition=No
             if target_condition
             else 1.0
         )
-        all_items.append((val, cw))
+        qbw = (
+            qb_similarity_weight(r, target_qb_id, market, target_qb_is_backup=target_qb_is_backup)
+            if market and (target_qb_id is not None or market in QB_PASSING_MARKETS)
+            else 1.0
+        )
+        w = cw * qbw
+        all_items.append((val, w))
         s = int(r.get("season", 0))
         if s == t_season:
-            cur_items.append((val, cw))
+            cur_items.append((val, w))
         elif s == t_season - 1:
-            prev_items.append((val, cw))
+            prev_items.append((val, w))
 
     if not all_items:
         return None
@@ -351,6 +371,7 @@ def augment_examples_v4(examples, dataset):
         rows_by_player[pid].sort(key=lambda r: r["date"])
 
     weather_hist = dataset.get("weather_history") or {}
+    team_game_qb = dataset.get("team_game_qb") or build_team_game_qb_map(dataset["rows"], dataset["games"])
     for ex in examples:
         market = ex["market"]
         pid = ex["player_id"]
@@ -365,25 +386,37 @@ def augment_examples_v4(examples, dataset):
         prior_rows = [r for r in rows_by_player[pid] if game_day(r["date"]) < cutoff]
         pos_bucket = prior_rows[-1].get("pos_bucket") if prior_rows else normalize_pos_bucket(ex.get("meta", {}).get("position"))
 
+        game_row = dataset["games"].get(gid)
+        target_qb_id = resolve_target_qb(game_row, team, team_game_qb)
+        target_qb_is_backup = is_backup_qb_before(team_game_qb, dataset["games"], team, target_qb_id, season, cutoff)
+
         env_feats = game_env_v4(
-            dataset["games"].get(gid),
+            game_row,
             team,
             qb_changed_map.get((gid, team)),
             qb_idx,
             hist_weather=weather_hist.get(gid),
+            target_qb_id=target_qb_id,
         )
         target_cond = env_feats.get("target_condition")
 
-        anc_base = anchored_prior(prior_rows, market, season, target_condition=target_cond, market=market)
+        anc_base = anchored_prior(
+            prior_rows, market, season, target_condition=target_cond, market=market,
+            target_qb_id=target_qb_id, target_qb_is_backup=target_qb_is_backup,
+        )
         if anc_base is None:
             anc_base = ex["features"]["base"]
-        anc_vol = anchored_prior(prior_rows, role, season, target_condition=target_cond, market=market)
+        anc_vol = anchored_prior(
+            prior_rows, role, season, target_condition=target_cond, market=market,
+            target_qb_id=target_qb_id, target_qb_is_backup=target_qb_is_backup,
+        )
         if anc_vol is None:
             anc_vol = ex["features"].get("volume5") or 0.0
 
         recent5 = prior_rows[-5:]
         cws5 = [
-            condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+            (condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0)
+            * qb_similarity_weight(r, target_qb_id, market, target_qb_is_backup=target_qb_is_backup)
             for r in recent5
         ]
         recent5_extra = [r.get("extra") or {} for r in recent5]
@@ -391,10 +424,11 @@ def augment_examples_v4(examples, dataset):
         air_yards_share5 = _weighted_mean([e.get("air_yards_share") for e in recent5_extra], cws5)
         wopr5 = _weighted_mean([e.get("wopr") for e in recent5_extra], cws5)
 
-        # Condition-weighted shrunk efficiency for Volume x Efficiency challenger
+        # Condition- and QB-situation-weighted shrunk efficiency for Volume x Efficiency challenger
         recent10 = prior_rows[-10:]
         cws10 = [
-            condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+            (condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0)
+            * qb_similarity_weight(r, target_qb_id, market, target_qb_is_backup=target_qb_is_backup)
             for r in recent10
         ]
         prior_eff, k_eff = EFF_PRIOR[market]
@@ -739,6 +773,10 @@ def forecast_v4(
         qb_changed_map = build_qb_history(dataset["games"])
 
     weather_hist = dataset.get("weather_history") or {}
+    team_game_qb = dataset.get("team_game_qb") or build_team_game_qb_map(dataset["rows"], dataset["games"])
+    target_qb_id = resolve_target_qb(game, team, team_game_qb)
+    target_qb_is_backup = is_backup_qb_before(team_game_qb, dataset["games"], team, target_qb_id, season, cutoff)
+
     env_feats = game_env_v4(
         game,
         team,
@@ -746,19 +784,27 @@ def forecast_v4(
         qb_idx,
         live_weather=live_weather,
         hist_weather=weather_hist.get(game["game_id"]),
+        target_qb_id=target_qb_id,
     )
     target_cond = env_feats.get("target_condition")
 
-    anc_base = anchored_prior(prior_rows, market, season, target_condition=target_cond, market=market)
+    anc_base = anchored_prior(
+        prior_rows, market, season, target_condition=target_cond, market=market,
+        target_qb_id=target_qb_id, target_qb_is_backup=target_qb_is_backup,
+    )
     if anc_base is None:
         anc_base = features["base"]
-    anc_vol = anchored_prior(prior_rows, role, season, target_condition=target_cond, market=market)
+    anc_vol = anchored_prior(
+        prior_rows, role, season, target_condition=target_cond, market=market,
+        target_qb_id=target_qb_id, target_qb_is_backup=target_qb_is_backup,
+    )
     if anc_vol is None:
         anc_vol = features.get("volume5") or 0.0
 
     recent5 = prior_rows[-5:]
     cws5 = [
-        condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+        (condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0)
+        * qb_similarity_weight(r, target_qb_id, market, target_qb_is_backup=target_qb_is_backup)
         for r in recent5
     ]
     recent5_extra = [r.get("extra") or {} for r in recent5]
@@ -766,7 +812,8 @@ def forecast_v4(
 
     recent10 = prior_rows[-10:]
     cws10 = [
-        condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0
+        (condition_similarity_weight(r.get("weather_condition"), target_cond, market) if target_cond else 1.0)
+        * qb_similarity_weight(r, target_qb_id, market, target_qb_is_backup=target_qb_is_backup)
         for r in recent10
     ]
     prior_eff, k_eff = EFF_PRIOR[market]
@@ -811,6 +858,13 @@ def forecast_v4(
         if (last_cond and target_cond)
         else 1.0
     )
+    same_qb_prior = sum(1 for r in recent10 if target_qb_id and r.get("game_qb_id") == target_qb_id)
+    diff_qb_prior = sum(1 for r in recent10 if target_qb_id and r.get("game_qb_id") and r.get("game_qb_id") != target_qb_id)
+    qb_relief_prior = (
+        sum(1 for r in recent10 if not r.get("qb_is_primary_passer"))
+        if market in QB_PASSING_MARKETS
+        else 0
+    )
 
     resp.update({
         "available": True,
@@ -826,6 +880,11 @@ def forecast_v4(
         "target_condition": target_cond,
         "last_game_condition": last_cond,
         "last_game_weather_weight": last_wx_w,
+        "target_qb_id": target_qb_id,
+        "target_qb_is_backup": target_qb_is_backup,
+        "same_qb_prior_games": same_qb_prior,
+        "diff_qb_prior_games": diff_qb_prior,
+        "qb_relief_prior_games": qb_relief_prior,
         "env_features": env_feats,
         "variance_model": cfg["variance_model"],
     })

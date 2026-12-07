@@ -203,13 +203,27 @@ def load_nfl_team_injuries(espn_injuries=None, official_entries=None, teams=None
     return {t: list(merged.get(t, {}).values()) for t in sorted(all_teams)}
 
 
-def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
+def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows, expected_qb_id=None):
     """Classify Out/Doubtful teammates (new vs ongoing), Questionable key players, and returning starters."""
     t = _resolve_team(team)
     all_dates = sorted({str(r.get("date") or "") for r in (team_recent_player_rows or []) if r.get("date")}, reverse=True)
     recent_dates = all_dates[:4]
     last_date = recent_dates[0] if recent_dates else None
     recent_date_set = set(recent_dates)
+
+    # Identify the primary QB from the team's most recent completed game so an injured
+    # backup QB who played 2-3 weeks ago does not falsely trip qb_out once the starter returns.
+    last_qb_candidates = []
+    for r in team_recent_player_rows or []:
+        if str(r.get("date") or "") != last_date:
+            continue
+        if str(r.get("position") or "").upper() not in QB_POSITIONS:
+            continue
+        att = num((r.get("stats") or {}).get("passing_attempts")) or 0.0
+        if att > 0.0:
+            last_qb_candidates.append((att, str(r.get("player_id") or "")))
+    last_qb_candidates.sort(reverse=True)
+    last_qb_id = last_qb_candidates[0][1] if last_qb_candidates else ""
 
     profiles = {}
     profiles_by_id = {}
@@ -327,8 +341,16 @@ def classify_nfl_team_absences(team, injury_entries, team_recent_player_rows):
 
         if status in ("Out", "Doubtful"):
             is_new = (g4 >= 2) or (played_last and (avg_car >= 5.0 or avg_tgt >= 3.5 or avg_snap >= 0.35))
-            if pos in QB_POSITIONS and (g4 >= 1 or played_last):
-                qb_out = True
+            if pos in QB_POSITIONS:
+                exp_qb = str(expected_qb_id or "").strip()
+                if exp_qb:
+                    if (rec["playerId"] and rec["playerId"] == exp_qb) or (not rec["playerId"] and played_last):
+                        qb_out = True
+                elif last_qb_id:
+                    if (rec["playerId"] and rec["playerId"] == last_qb_id) or played_last:
+                        qb_out = True
+                elif g4 >= 1 or played_last:
+                    qb_out = True
             if pos in OL_POSITIONS:
                 ol_out_count += 1
             if is_new and pos in RB_POSITIONS:

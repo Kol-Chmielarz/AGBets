@@ -234,6 +234,10 @@ def evaluate_nfl_prop_gates(
         "targetCondition": target_cond,
         "lastGameCondition": last_cond,
         "lastGameWeatherWeight": last_wx_w,
+        "targetQbId": v4_resp.get("target_qb_id"),
+        "targetQbIsBackup": bool(v4_resp.get("target_qb_is_backup")),
+        "sameQbPriorGames": v4_resp.get("same_qb_prior_games"),
+        "diffQbPriorGames": v4_resp.get("diff_qb_prior_games"),
         "playerStatus": inj_adj.get("playerStatus", "Healthy"),
         "warnings": warnings,
         "varModel": var_model,
@@ -512,7 +516,20 @@ def run_scan(
         for prev_yr in (int(resolved_season) - 2, int(resolved_season) - 1):
             prior_r = fit_nfl_team_ratings(gv2_games, gv2_adv, prev_yr, f"{prev_yr + 1}-03-01", prior_ratings=prior_r)
         slate_day = min((str(g.get("date") or "")[:10] for g in games if g.get("date")), default=datetime.now(ET).date().isoformat())
-        game_v2_ratings = fit_nfl_team_ratings(gv2_games, gv2_adv, int(resolved_season), slate_day, prior_ratings=prior_r)
+        slate_expected_qbs = {}
+        for g in games:
+            ng = next((gm for gm in dataset["games"].values() if str(gm.get("espn")) == str(g["id"])), None)
+            if not ng:
+                continue
+            ht, at = team_key(ng.get("home_team")), team_key(ng.get("away_team"))
+            if ht and ng.get("home_qb_id"):
+                slate_expected_qbs[ht] = str(ng["home_qb_id"]).strip()
+            if at and ng.get("away_qb_id"):
+                slate_expected_qbs[at] = str(ng["away_qb_id"]).strip()
+        game_v2_ratings = fit_nfl_team_ratings(
+            gv2_games, gv2_adv, int(resolved_season), slate_day,
+            prior_ratings=prior_r, expected_qbs=slate_expected_qbs,
+        )
     except Exception:
         game_v2_ratings = None
 
@@ -541,11 +558,12 @@ def run_scan(
             kalshi_resp = f_kalshi.result() if f_kalshi else None
 
         wflags = weather_resp.get("weather_flags") or []
-        home_abs = classify_nfl_team_absences(home_abbr, team_inj_map.get(home_abbr), rows_by_team.get(home_abbr, []))
-        away_abs = classify_nfl_team_absences(away_abbr, team_inj_map.get(away_abbr), rows_by_team.get(away_abbr, []))
-
-        # Match schedule game_id in nflverse
+        # Match schedule game_id in nflverse before injury classification so expected starting QB is known
         nfl_game = next((gm for gm in dataset["games"].values() if str(gm.get("espn")) == eid), None)
+        home_exp_qb = str(nfl_game.get("home_qb_id") or "").strip() or None if nfl_game else None
+        away_exp_qb = str(nfl_game.get("away_qb_id") or "").strip() or None if nfl_game else None
+        home_abs = classify_nfl_team_absences(home_abbr, team_inj_map.get(home_abbr), rows_by_team.get(home_abbr, []), expected_qb_id=home_exp_qb)
+        away_abs = classify_nfl_team_absences(away_abbr, team_inj_map.get(away_abbr), rows_by_team.get(away_abbr, []), expected_qb_id=away_exp_qb)
 
         dk_odds = _extract_dk_game_odds(g)
         if dk_odds["dkHomeSpread"] is None and nfl_game and num(nfl_game.get("spread_line")) is not None:

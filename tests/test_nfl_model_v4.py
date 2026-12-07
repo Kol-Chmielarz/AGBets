@@ -72,6 +72,29 @@ class NflModelV4Tests(unittest.TestCase):
         self.assertFalse(resp["available"])
         self.assertTrue(any("trained_through" in n for n in resp["notes"]))
 
+    def test_anchored_prior_weights_same_qb_and_downweights_relief(self):
+        from nfl.model_v4 import anchored_prior
+
+        wr_hist = [
+            {"season": 2026, "game_qb_id": "qb_starter", "stats": {"receptions": 8.0}},
+            {"season": 2026, "game_qb_id": "qb_starter", "stats": {"receptions": 8.0}},
+            {"season": 2026, "game_qb_id": "qb_backup", "stats": {"receptions": 2.0}},
+            {"season": 2026, "game_qb_id": "qb_backup", "stats": {"receptions": 2.0}},
+        ]
+        p_starter = anchored_prior(wr_hist, "receptions", 2026, market="receptions", target_qb_id="qb_starter", target_qb_is_backup=False)
+        p_backup = anchored_prior(wr_hist, "receptions", 2026, market="receptions", target_qb_id="qb_backup", target_qb_is_backup=True)
+        self.assertGreater(p_starter, 5.5)
+        self.assertLess(p_backup, 4.0)
+
+        qb_hist = [
+            {"season": 2026, "qb_is_primary_passer": False, "stats": {"completions": 2.0, "passing_attempts": 4.0}},
+            {"season": 2026, "qb_is_primary_passer": True, "stats": {"completions": 20.0, "passing_attempts": 30.0}},
+            {"season": 2026, "qb_is_primary_passer": True, "stats": {"completions": 22.0, "passing_attempts": 32.0}},
+        ]
+        p_qb_w = anchored_prior(qb_hist, "completions", 2026, market="completions", target_qb_id="qb1")
+        p_qb_unw = anchored_prior(qb_hist, "completions", 2026)
+        self.assertGreater(p_qb_w, p_qb_unw + 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

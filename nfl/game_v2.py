@@ -50,6 +50,29 @@ def load_game_v2_inputs(history_dir=None, advanced_dir=None, seasons=(2024, 2025
     advanced_dir = Path(advanced_dir or history_dir.parent / "nfl-advanced")
 
     weather_hist = load_historical_weather(history_dir.parent / "nfl-weather" / "historical_weather.json")
+    actual_qb_cands = defaultdict(list)
+    for season in seasons:
+        ps_path = history_dir / f"{season}-player_stats.csv"
+        if not ps_path.is_file():
+            continue
+        with ps_path.open(encoding="utf-8-sig", newline="") as handle:
+            for r in csv.DictReader(handle):
+                if str(r.get("season_type") or "").upper() != "REG":
+                    continue
+                if str(r.get("position") or r.get("position_group") or "").upper() != "QB":
+                    continue
+                gid = str(r.get("game_id") or "").strip()
+                team = team_key(r.get("team") or r.get("recent_team"))
+                pid = str(r.get("player_id") or "").strip()
+                att = num(r.get("attempts")) or 0.0
+                if gid and team and pid and att > 0.0:
+                    yds = num(r.get("passing_yards")) or 0.0
+                    actual_qb_cands[(gid, team)].append((att, yds, pid))
+    actual_qb_map = {}
+    for key, lst in actual_qb_cands.items():
+        lst.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        actual_qb_map[key] = lst[0][2]
+
     games = []
     seen_ids = set()
     for season in seasons:
@@ -96,6 +119,8 @@ def load_game_v2_inputs(history_dir=None, advanced_dir=None, seasons=(2024, 2025
                     "weather_condition": wrec.get("condition"),
                     "home_qb_id": str(g.get("home_qb_id") or "").strip(),
                     "away_qb_id": str(g.get("away_qb_id") or "").strip(),
+                    "home_actual_qb_id": actual_qb_map.get((gid, team_key(g.get("home_team")))) or str(g.get("home_qb_id") or "").strip(),
+                    "away_actual_qb_id": actual_qb_map.get((gid, team_key(g.get("away_team")))) or str(g.get("away_qb_id") or "").strip(),
                 })
     games.sort(key=lambda r: (r["gameday"], r["game_id"]))
 
@@ -128,6 +153,8 @@ def fit_nfl_team_ratings(
     prior_scale=DEFAULT_PRIOR_SCALE,
     epa_weight=DEFAULT_EPA_WEIGHT,
     iterations=20,
+    expected_qbs=None,
+    qb_mismatch_weight=0.45,
 ):
     """Solve regularized opponent-adjusted Off/Def scoring+EPA and Pace strictly before target_day."""
     cutoff = date.fromisoformat(str(target_day)[:10])
@@ -163,6 +190,8 @@ def fit_nfl_team_ratings(
             "a_plays": float(a_plays),
             "h_epa_pts": (float(h_epa_pp) * float(h_plays)) if h_epa_pp is not None else None,
             "a_epa_pts": (float(a_epa_pp) * float(a_plays)) if a_epa_pp is not None else None,
+            "h_qb": g.get("home_actual_qb_id") or g.get("home_qb_id") or "",
+            "a_qb": g.get("away_actual_qb_id") or g.get("away_qb_id") or "",
             "w": w,
         })
 
@@ -196,6 +225,7 @@ def fit_nfl_team_ratings(
         if epa_obs else 0.0
     )
 
+    exp_qbs = {team_key(k): str(v).strip() for k, v in (expected_qbs or {}).items() if v}
     team_rows = defaultdict(list)
     teams = sorted({g["ht"] for g in eligible} | {g["at"] for g in eligible} | set((prior_ratings or {}).get("off", {})))
     for g in eligible:
@@ -207,8 +237,12 @@ def fit_nfl_team_ratings(
         else:
             h_blend, a_blend = h_ppp, a_ppp
         tot_plays = 0.5 * (g["h_plays"] + g["a_plays"])
-        team_rows[g["ht"]].append((g["at"], h_blend, a_blend, tot_plays, g["w"], 1.0))
-        team_rows[g["at"]].append((g["ht"], a_blend, h_blend, tot_plays, g["w"], -1.0))
+        exp_h = exp_qbs.get(g["ht"])
+        exp_a = exp_qbs.get(g["at"])
+        h_off_w = g["w"] * (qb_mismatch_weight if (exp_h and g["h_qb"] and g["h_qb"] != exp_h) else 1.0)
+        a_off_w = g["w"] * (qb_mismatch_weight if (exp_a and g["a_qb"] and g["a_qb"] != exp_a) else 1.0)
+        team_rows[g["ht"]].append((g["at"], h_blend, a_blend, tot_plays, h_off_w, g["w"], 1.0))
+        team_rows[g["at"]].append((g["ht"], a_blend, h_blend, tot_plays, a_off_w, g["w"], -1.0))
 
     p_off = (prior_ratings or {}).get("off", {})
     p_def = (prior_ratings or {}).get("def", {})
@@ -222,20 +256,22 @@ def fit_nfl_team_ratings(
         new_off, new_def, new_pace = {}, {}, {}
         for t in teams:
             rows = team_rows.get(t, [])
-            w_sum = sum(r[4] for r in rows)
-            denom = w_sum + prior_w
+            off_w_sum = sum(r[4] for r in rows)
+            def_w_sum = sum(r[5] for r in rows)
+            off_denom = off_w_sum + prior_w
+            def_denom = def_w_sum + prior_w
             po = prior_scale * p_off.get(t, 0.0)
             pd = prior_scale * p_def.get(t, 0.0)
             pp = prior_scale * p_pace.get(t, 0.0)
             if not rows:
                 new_off[t], new_def[t], new_pace[t] = po, pd, pp
                 continue
-            off_num = prior_w * po + sum(w * ((scored - lg_ppp) - def_r[opp] - 0.5 * hfa_ppp * side) for opp, scored, _, _, w, side in rows)
-            def_num = prior_w * pd + sum(w * ((allowed - lg_ppp) - off_r[opp] + 0.5 * hfa_ppp * side) for opp, _, allowed, _, w, side in rows)
-            pace_num = prior_w * pp + sum(w * ((plays - lg_plays) - pace_r[opp]) for opp, _, _, plays, w, _ in rows)
-            new_off[t] = off_num / denom
-            new_def[t] = def_num / denom
-            new_pace[t] = pace_num / denom
+            off_num = prior_w * po + sum(ow * ((scored - lg_ppp) - def_r[opp] - 0.5 * hfa_ppp * side) for opp, scored, _, _, ow, _, side in rows)
+            def_num = prior_w * pd + sum(dw * ((allowed - lg_ppp) - off_r[opp] + 0.5 * hfa_ppp * side) for opp, _, allowed, _, _, dw, side in rows)
+            pace_num = prior_w * pp + sum(dw * ((plays - lg_plays) - pace_r[opp]) for opp, _, _, plays, _, dw, _ in rows)
+            new_off[t] = off_num / off_denom
+            new_def[t] = def_num / def_denom
+            new_pace[t] = pace_num / def_denom
         mean_o = statistics.fmean(new_off.values())
         mean_d = statistics.fmean(new_def.values())
         mean_p = statistics.fmean(new_pace.values())
@@ -466,7 +502,15 @@ def backtest_nfl_game_v2(history_dir=None, advanced_dir=None, out_dir=None):
             by_day[g["gameday"]].append(g)
         preds = []
         for day in sorted(by_day):
-            ratings = fit_nfl_team_ratings(games, adv, yr, day, prior_ratings=prior_by_season.get(yr))
+            day_expected_qbs = {}
+            for g in by_day[day]:
+                hq = g.get("home_actual_qb_id") or g.get("home_qb_id")
+                aq = g.get("away_actual_qb_id") or g.get("away_qb_id")
+                if hq:
+                    day_expected_qbs[g["home_team"]] = hq
+                if aq:
+                    day_expected_qbs[g["away_team"]] = aq
+            ratings = fit_nfl_team_ratings(games, adv, yr, day, prior_ratings=prior_by_season.get(yr), expected_qbs=day_expected_qbs)
             for g in by_day[day]:
                 pred = predict_nfl_game_v2(ratings, g["home_team"], g["away_team"], game_meta=g, calibration=calibration)
                 if not pred:

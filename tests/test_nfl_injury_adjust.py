@@ -153,6 +153,27 @@ class NflInjuryAdjustTests(unittest.TestCase):
         adj_starter = evaluate_nfl_injury_adjustment("rb1", "Kenneth Walker III", "RB", "receptions", 3.0, kc_abs)
         self.assertFalse(adj_starter["returningStarterOverTrap"])
 
+    def test_backup_qb_on_ir_does_not_trip_qb_out_when_starter_healthy(self):
+        recent = [
+            {"date": "2026-11-29", "player_id": "qb_starter", "name": "Sam Darnold", "position": "QB",
+             "stats": {"passing_attempts": 27.0}, "usage": {"offense_pct": 1.0}},
+            {"date": "2026-11-15", "player_id": "qb_backup", "name": "Drew Lock", "position": "QB",
+             "stats": {"passing_attempts": 17.0}, "usage": {"offense_pct": 1.0}},
+            {"date": "2026-11-08", "player_id": "qb_backup", "name": "Drew Lock", "position": "QB",
+             "stats": {"passing_attempts": 28.0}, "usage": {"offense_pct": 1.0}},
+        ]
+        injuries = [{"player": "Drew Lock", "playerId": "qb_backup", "position": "QB", "status": "Out"}]
+        sea_abs = classify_nfl_team_absences("SEA", injuries, recent, expected_qb_id="qb_starter")
+        self.assertFalse(sea_abs["qbOut"])
+
+        sea_abs_starter_out = classify_nfl_team_absences(
+            "SEA",
+            [{"player": "Sam Darnold", "playerId": "qb_starter", "position": "QB", "status": "Out"}],
+            recent,
+            expected_qb_id="qb_starter",
+        )
+        self.assertTrue(sea_abs_starter_out["qbOut"])
+
 
 if __name__ == "__main__":
     unittest.main()
