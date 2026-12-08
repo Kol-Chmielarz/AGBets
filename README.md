@@ -12,7 +12,13 @@ Personal NBA sports betting model and unit ledger built around free public data 
 
 | Record | Win % | Risked | Net Units | ROI | Pending |
 | :---: | ---: | ---: | ---: | ---: | :--- |
-| **14–13** | **51.9%** | `24.25u` | **+2.10u** | **+8.7%** | `0` |
+| **14–13** | **51.9%** | `24.25u` | **+2.10u** | **+8.7%** | `1 (1.00u)` |
+
+### `2026-12-08` · NBA (`Pending` — `1.00u`)
+
+| Game | Pick | Odds | Units | Result | Net | Actual |
+| :--- | :--- | ---: | ---: | :---: | ---: | :--- |
+| `SA @ MEM` | Spurs–Grizzlies Over 217.5 | `-105` | `1.00u` | **Pending** | `—` | `—` |
 
 ### `2026-12-07` · NBA (`2–2`, `+0.87u`)
 
