@@ -19,6 +19,7 @@ from nba.game_v2 import (
     game_injury_adjustment,
     game_probabilities,
     load_live_efficiency_ratings,
+    load_season_records,
     predict_game_v2,
 )
 from nba.injury_adjust import (
@@ -387,13 +388,12 @@ def evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, home_a
                 v2_total_rejects.append("below_min_edge_5pct")
             if v2_total_edge > 0.14 or total_gap_pts > 8.5:
                 v2_total_rejects.append("market_disagreement_audit")
-            if proj_total is not None:
-                if (v2_total_side == "over" and proj_total <= dk_total) or (v2_total_side == "under" and proj_total >= dk_total):
-                    v2_total_rejects.append("no_l10_consensus")
             if v2_total_side == "under" and v2_pred.get("homeB2B") and v2_pred.get("awayB2B") and (v2_pred.get("projPoss") or 0.0) >= 101.0:
                 v2_total_rejects.append("fast_double_b2b_under")
             if v2_total_side == "under" and inj_info.get("defensiveAbsenceFlag"):
                 v2_total_rejects.append("defensive_specialist_out")
+            if v2_total_side == "under" and inj_info.get("returningStarFlag"):
+                v2_total_rejects.append("returning_star_under")
             if inj_info.get("waitForOfficialReport"):
                 v2_total_rejects.append("wait_for_official_report")
             if result["injuryChaosFlag"]:
@@ -584,6 +584,19 @@ def run_scan(
     all_candidates = []
     target_date_obj = datetime.strptime(day, "%Y-%m-%d").date()
 
+    sqlite_norm_by_id = {}
+    try:
+        with store.connect() as db:
+            for row in db.execute("SELECT payload FROM cache WHERE source='ESPN completed box score'").fetchall():
+                try:
+                    n_g = normalize_summary(json.loads(row["payload"]), expected_season=season)
+                    if n_g and n_g.get("id") and str(n_g.get("day") or "") < day:
+                        sqlite_norm_by_id[str(n_g["id"])] = n_g
+                except (CollectionError, ValueError, KeyError, TypeError):
+                    pass
+    except Exception:
+        pass
+
     for game in games:
         gid = str(game["id"])
         home_id, away_id = str(game["home"]["id"]), str(game["away"]["id"])
@@ -621,23 +634,40 @@ def run_scan(
 
         home_recent, home_ctx, home_norm = _team_opp_context_and_recent(boxes_by_id, home_hist, home_id, season)
         away_recent, away_ctx, away_norm = _team_opp_context_and_recent(boxes_by_id, away_hist, away_id, season)
-        home_abs = classify_team_absences(home_id, team_injury_snapshots.get(home_id), home_recent)
-        away_abs = classify_team_absences(away_id, team_injury_snapshots.get(away_id), away_recent)
 
-        cached_norm_games = list(home_norm) + list(away_norm)
-        if not (ROOT / "data" / "history" / "team_context.json").is_file():
-            try:
-                with store.connect() as db:
-                    for row in db.execute("SELECT payload FROM cache WHERE source='ESPN completed box score'").fetchall():
-                        try:
-                            n_g = normalize_summary(json.loads(row["payload"]), expected_season=season)
-                            if n_g and n_g.get("id") and str(n_g.get("day") or "") < day:
-                                cached_norm_games.append(n_g)
-                        except (CollectionError, ValueError, KeyError, TypeError):
-                            pass
-            except Exception:
-                pass
-        ratings = load_live_efficiency_ratings(day, extra_games=cached_norm_games)
+        for n_g in list(home_norm) + list(away_norm):
+            if n_g and n_g.get("id") and str(n_g.get("day") or "") < day:
+                sqlite_norm_by_id[str(n_g["id"])] = n_g
+        merged_extra = list(sqlite_norm_by_id.values())
+
+        home_roster = {}
+        away_roster = {}
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_hr = pool.submit(providers.roster, home_id)
+                f_ar = pool.submit(providers.roster, away_id)
+                home_roster = {str(p["id"]): p for p in f_hr.result()["players"]}
+                away_roster = {str(p["id"]): p for p in f_ar.result()["players"]}
+        except Exception:
+            pass
+
+        season_records = load_season_records(day, extra_games=merged_extra)
+        home_abs = classify_team_absences(
+            home_id,
+            team_injury_snapshots.get(home_id),
+            home_recent,
+            season_games=season_records,
+            active_roster_ids=set(home_roster) or None,
+        )
+        away_abs = classify_team_absences(
+            away_id,
+            team_injury_snapshots.get(away_id),
+            away_recent,
+            season_games=season_records,
+            active_roster_ids=set(away_roster) or None,
+        )
+
+        ratings = load_live_efficiency_ratings(day, extra_games=merged_extra)
         g_inj = game_injury_adjustment(home_abs, away_abs)
         v2_pred = predict_game_v2(
             ratings, home_id, away_id,
@@ -653,11 +683,12 @@ def run_scan(
         if not free_props["props"]:
             continue
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_hr = pool.submit(providers.roster, home_id)
-            f_ar = pool.submit(providers.roster, away_id)
-            home_roster = {str(p["id"]): p for p in f_hr.result()["players"]}
-            away_roster = {str(p["id"]): p for p in f_ar.result()["players"]}
+        if not home_roster or not away_roster:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_hr = pool.submit(providers.roster, home_id)
+                f_ar = pool.submit(providers.roster, away_id)
+                home_roster = {str(p["id"]): p for p in f_hr.result()["players"]}
+                away_roster = {str(p["id"]): p for p in f_ar.result()["players"]}
 
         prop_tasks = []
         for prop in free_props["props"]:
@@ -796,7 +827,10 @@ def format_scan_text(result):
         sp = f"{g['dkHomeSpread']:+g}" if g["dkHomeSpread"] is not None else "n/a"
         tot = f"{g['dkTotal']:g}" if g["dkTotal"] is not None else "n/a"
         chaos = f" [CHAOS:{g['injuryChaosCount']}]" if g["injuryChaosFlag"] else ""
-        wait = " [WAIT: Q-STARS]" if (g.get("v2InjuryAdj") or {}).get("waitForOfficialReport") else ""
+        v2_inj = g.get("v2InjuryAdj") or {}
+        wait = " [WAIT: Q-STARS]" if v2_inj.get("waitForOfficialReport") else ""
+        ret_names = ", ".join(r["name"] for r in v2_inj.get("returningStars", [])[:2])
+        ret_txt = f" [RET-STAR: {ret_names}]" if ret_names else ""
         t_play = " [V2 TOTAL PLAY]" if g.get("v2TotalQualified") else ""
         v2_txt = ""
         if g.get("v2Total") is not None:
@@ -808,7 +842,7 @@ def format_scan_text(result):
         lean_t = f"{g['totalLean']} ({g['totalEdgePts']:+.1f} pts)" if g["totalLean"] else "n/a"
         lines.append(
             f"  {g['matchup']:11s} | DK {sp} / O/U {tot} | L10 Mgn {g['projMargin']} Tot {g['projTotal']} "
-            f"({lean_s} | {lean_t}){v2_txt} | Props:{g['propsCount']}{t_play}{wait}{chaos}"
+            f"({lean_s} | {lean_t}){v2_txt} | Props:{g['propsCount']}{t_play}{ret_txt}{wait}{chaos}"
         )
     return "\n".join(lines)
 

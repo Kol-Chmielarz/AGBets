@@ -233,6 +233,47 @@ class InjuryAdjustTests(unittest.TestCase):
         self.assertFalse(rows[0]["didNotPlay"])
         self.assertTrue(rows[1]["didNotPlay"])
 
+    def test_detect_returning_stars_flags_active_scorer_and_ignores_out_or_traded(self):
+        season_games = [
+            {
+                "day": f"2026-11-0{i + 1}",
+                "players": [
+                    {"id": "30", "teamId": "9", "name": "Stephen Curry", "minutes": 32.0, "points": 26.0, "didNotPlay": False},
+                    {"id": "99", "teamId": "9", "name": "Still Out Star", "minutes": 33.0, "points": 21.0, "didNotPlay": False},
+                    {"id": "88", "teamId": "9", "name": "Traded Scorer", "minutes": 30.0, "points": 19.0, "didNotPlay": False},
+                    {"id": "23", "teamId": "9", "name": "Active Wing", "minutes": 30.0, "points": 18.0, "didNotPlay": False},
+                ],
+            }
+            for i in range(4)
+        ]
+        recent_games = [
+            {
+                "date": f"2026-12-0{i + 1}",
+                "players": [
+                    {"id": "23", "name": "Active Wing", "minutes": 31.0, "points": 19.0, "fg3a": 6.0, "didNotPlay": False},
+                ],
+            }
+            for i in range(5)
+        ]
+        snapshot = {
+            "source": "official_nba",
+            "officialSubmitted": True,
+            "entries": [
+                {"playerId": "99", "player": "Still Out Star", "status": "Out", "detail": "Knee"},
+            ],
+        }
+        absences = classify_team_absences(
+            "9",
+            snapshot,
+            recent_games,
+            season_games=season_games,
+            active_roster_ids={"30", "99", "23"},
+        )
+        ret_names = [r["name"] for r in absences["returningStars"]]
+        self.assertEqual(ret_names, ["Stephen Curry"])
+        self.assertEqual(absences["returningStars"][0]["gamesInLast5"], 0)
+        self.assertEqual(absences["returningStars"][0]["status"], "Healthy")
+
 
 if __name__ == "__main__":
     unittest.main()

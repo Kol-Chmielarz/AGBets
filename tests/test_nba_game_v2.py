@@ -50,6 +50,33 @@ class NbaGameV2Tests(unittest.TestCase):
         self.assertTrue(def_adj["defensiveAbsenceFlag"])
         self.assertEqual(def_adj["totalShift"], 0.0)
 
+        ret_abs = {
+            "newOut": [],
+            "ongoingOut": [],
+            "questionable": [],
+            "returningStars": [{"name": "Stephen Curry", "avgMinutes": 31.0, "avgPoints": 25.5}],
+        }
+        ret_adj = game_injury_adjustment(ret_abs, away_abs)
+        self.assertTrue(ret_adj["returningStarFlag"])
+        self.assertGreater(ret_adj["totalShift"], 0.0)
+        self.assertEqual(ret_adj["returningStars"][0]["name"], "Stephen Curry")
+
+    def test_separate_pace_and_total_efficiency_ratings_populated(self):
+        games = [
+            {"id": "1", "day": "2026-10-25", "countsTowardRegularSeason": True, "estimatedPossessions": 108.0, "pace48": 108.0,
+             "home": {"id": "1", "points": 124.0}, "away": {"id": "2", "points": 120.0}},
+            {"id": "2", "day": "2026-10-27", "countsTowardRegularSeason": True, "estimatedPossessions": 94.0, "pace48": 94.0,
+             "home": {"id": "3", "points": 100.0}, "away": {"id": "4", "points": 98.0}},
+        ]
+        ratings = fit_efficiency_ratings(games, "2026-10-30")
+        self.assertIn("totalOff", ratings)
+        self.assertIn("totalDef", ratings)
+        self.assertGreater(ratings["pace"]["1"], ratings["pace"]["3"])
+        fast_pred = predict_game_v2(ratings, "1", "2")
+        slow_pred = predict_game_v2(ratings, "3", "4")
+        self.assertGreater(fast_pred["projPoss"], slow_pred["projPoss"] + 5.0)
+        self.assertGreater(fast_pred["projTotal"], slow_pred["projTotal"] + 10.0)
+
     def test_calibrated_spread_total_and_win_probabilities_sum_to_one(self):
         probs = game_probabilities(proj_margin=6.0, proj_total=225.0, home_spread=-4.5, market_total=220.5)
         self.assertAlmostEqual(probs["homeCoverProb"] + probs["awayCoverProb"] + probs["spreadPushProb"], 1.0, places=4)

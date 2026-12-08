@@ -225,7 +225,91 @@ def _player_recent_profiles(recent_games):
     return by_key, alias_to_key
 
 
-def classify_team_absences(team_id, team_injury_snapshot, recent_games):
+def detect_returning_stars(team_id, team_injury_snapshot, recent_games, season_games, active_roster_ids=None):
+    """Identify high-usage scorers who missed most of the last 5 games but are no longer Out/Doubtful."""
+    tid = str(team_id or "")
+    recent5 = sorted(
+        recent_games or [],
+        key=lambda g: str(g.get("date") or ""),
+        reverse=True,
+    )[:5]
+    recent_profiles, recent_aliases = _player_recent_profiles(recent5)
+
+    roster_set = {str(x) for x in active_roster_ids} if active_roster_ids else None
+    status_by_id = {}
+    status_by_name = {}
+    for entry in (team_injury_snapshot or {}).get("entries", []):
+        st = _normalized_status(entry.get("status"))
+        pid = str(entry.get("playerId") or "")
+        norm = entry.get("normName") or normalize_name(entry.get("player"))
+        if pid:
+            status_by_id[pid] = st
+        if norm:
+            status_by_name[norm] = st
+
+    season_profiles = {}
+    for game in season_games or []:
+        for p in game.get("players", []):
+            p_tid = str(p.get("teamId") or "")
+            if p_tid and tid and p_tid != tid:
+                continue
+            pid = str(p.get("id") or "")
+            name = p.get("name") or p.get("playerName") or ""
+            norm = p.get("normName") or normalize_name(name)
+            key = pid or f"name:{norm}"
+            if not key or key == "name:":
+                continue
+            mins = finite_number(p.get("minutes"))
+            pts = finite_number(p.get("points"))
+            dnp = bool(p.get("didNotPlay")) or mins is None or mins <= 0
+            if dnp or pts is None:
+                continue
+            prof = season_profiles.setdefault(key, {
+                "id": pid,
+                "name": name,
+                "normName": norm,
+                "minutes": [],
+                "points": [],
+            })
+            if name and not prof["name"]:
+                prof["name"] = name
+            prof["minutes"].append(float(mins))
+            prof["points"].append(float(pts))
+
+    returning = []
+    for key, prof in season_profiles.items():
+        gp = len(prof["points"])
+        if gp < 3:
+            continue
+        avg_min = sum(prof["minutes"]) / gp
+        avg_pts = sum(prof["points"]) / gp
+        if not (avg_pts >= 15.0 or (avg_min >= 28.0 and avg_pts >= 12.0)):
+            continue
+        pid = prof["id"]
+        norm = prof["normName"]
+        if roster_set and pid and pid not in roster_set:
+            continue
+        status = status_by_id.get(pid) or status_by_name.get(norm) or "Healthy"
+        if status in ("Out", "Doubtful"):
+            continue
+        rec_key = pid if pid in recent_profiles else recent_aliases.get(norm, f"name:{norm}")
+        rec = recent_profiles.get(rec_key)
+        g5 = rec["gamesInLast5"] if rec else 0
+        if g5 <= 1:
+            returning.append({
+                "id": pid,
+                "name": prof["name"] or "Unknown",
+                "normName": norm,
+                "avgMinutes": round(avg_min, 2),
+                "avgPoints": round(avg_pts, 2),
+                "seasonGames": gp,
+                "gamesInLast5": g5,
+                "status": status,
+            })
+    return sorted(returning, key=lambda r: r["avgPoints"], reverse=True)
+
+
+def classify_team_absences(team_id, team_injury_snapshot, recent_games, season_games=None, active_roster_ids=None):
     """Classify each Out teammate as 'new' vs 'ongoing' and estimate vacated starter minutes."""
     recent = sorted(
         recent_games or [],
@@ -301,6 +385,12 @@ def classify_team_absences(team_id, team_injury_snapshot, recent_games):
         if prof["gamesInLast5"] >= 1:
             active_rotation_minutes += sum(prof["playedMinutes"]) / len(prof["playedMinutes"])
 
+    returning_stars = (
+        detect_returning_stars(team_id, team_injury_snapshot, recent, season_games, active_roster_ids=active_roster_ids)
+        if season_games
+        else []
+    )
+
     return {
         "teamId": str(team_id),
         "source": (team_injury_snapshot or {}).get("source", "none"),
@@ -311,6 +401,7 @@ def classify_team_absences(team_id, team_injury_snapshot, recent_games):
         "ongoingOut": sorted(ongoing_out, key=lambda r: r["avgMinutes"], reverse=True),
         "questionable": sorted(questionable, key=lambda r: r["avgMinutes"], reverse=True),
         "doubtful": sorted(doubtful, key=lambda r: r["avgMinutes"], reverse=True),
+        "returningStars": returning_stars,
         "activeRotationMinutes": round(active_rotation_minutes, 2),
         "byId": by_id,
         "byName": by_name,

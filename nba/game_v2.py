@@ -30,11 +30,17 @@ L10_TOTAL_BIAS = -0.2509681171319106
 DEFAULT_HALF_LIFE_DAYS = 28.0
 DEFAULT_PRIOR_W = 4.0
 DEFAULT_PRIOR_SCALE = 0.55
-DEFAULT_PACE_DAMP = 0.85
+DEFAULT_PACE_HALF_LIFE_DAYS = 28.0
+DEFAULT_PACE_PRIOR_W = 1.5
+DEFAULT_PACE_PRIOR_SCALE = 0.65
+DEFAULT_PACE_DAMP = 1.0
+DEFAULT_TOTAL_EFF_HALF_LIFE_DAYS = 45.0
+DEFAULT_TOTAL_EFF_PRIOR_W = 10.0
+DEFAULT_TOTAL_EFF_PRIOR_SCALE = 0.55
 DEFAULT_B2B_MARGIN_PEN = 2.0
 DEFAULT_B2B_TOTAL_PEN = 0.0
-DEFAULT_SIGMA_MARGIN = 14.083
-DEFAULT_SIGMA_TOTAL = 18.234
+DEFAULT_SIGMA_MARGIN = 14.081
+DEFAULT_SIGMA_TOTAL = 18.06
 
 STANDARD_IMPLIED = 110.0 / 210.0
 WIN_PROFIT = 100.0 / 110.0
@@ -55,6 +61,12 @@ def fit_efficiency_ratings(
     half_life_days=DEFAULT_HALF_LIFE_DAYS,
     prior_w=DEFAULT_PRIOR_W,
     prior_scale=DEFAULT_PRIOR_SCALE,
+    pace_half_life_days=DEFAULT_PACE_HALF_LIFE_DAYS,
+    pace_prior_w=DEFAULT_PACE_PRIOR_W,
+    pace_prior_scale=DEFAULT_PACE_PRIOR_SCALE,
+    total_eff_half_life_days=DEFAULT_TOTAL_EFF_HALF_LIFE_DAYS,
+    total_eff_prior_w=DEFAULT_TOTAL_EFF_PRIOR_W,
+    total_eff_prior_scale=DEFAULT_TOTAL_EFF_PRIOR_SCALE,
     iterations=20,
 ):
     """Solve regularized Adjusted OffRtg, DefRtg, Pace, and HCA strictly from games before target_day."""
@@ -80,7 +92,6 @@ def fit_efficiency_ratings(
         if not hid or not aid or None in (poss, pace, hp, ap) or poss < 60 or pace < 70:
             continue
         days_ago = max(0, (cutoff - gday).days)
-        w = 0.5 ** (days_ago / float(half_life_days))
         eligible.append({
             "hid": hid,
             "aid": aid,
@@ -88,17 +99,22 @@ def fit_efficiency_ratings(
             "a_ortg": (ap / poss) * 100.0,
             "total": hp + ap,
             "pace": pace,
-            "w": w,
+            "w": 0.5 ** (days_ago / float(half_life_days)),
+            "wp": 0.5 ** (days_ago / float(pace_half_life_days)),
+            "wt": 0.5 ** (days_ago / float(total_eff_half_life_days)),
         })
 
     if not eligible:
         return None
 
     sum_w = sum(g["w"] for g in eligible)
+    sum_wp = sum(g["wp"] for g in eligible)
+    sum_wt = sum(g["wt"] for g in eligible)
     lg_ortg = sum(g["w"] * 0.5 * (g["h_ortg"] + g["a_ortg"]) for g in eligible) / sum_w
-    lg_pace = sum(g["w"] * g["pace"] for g in eligible) / sum_w
-    weighted_actual_total = sum(g["w"] * g["total"] for g in eligible) / sum_w
-    ot_total_bias = round(weighted_actual_total - (2.0 * lg_pace * lg_ortg / 100.0), 4)
+    total_lg_ortg = sum(g["wt"] * 0.5 * (g["h_ortg"] + g["a_ortg"]) for g in eligible) / sum_wt
+    lg_pace = sum(g["wp"] * g["pace"] for g in eligible) / sum_wp
+    weighted_actual_total = sum(g["wt"] * g["total"] for g in eligible) / sum_wt
+    ot_total_bias = round(weighted_actual_total - (2.0 * lg_pace * total_lg_ortg / 100.0), 4)
     raw_hca = sum(g["w"] * (g["h_ortg"] - g["a_ortg"]) for g in eligible) / sum_w
     # Shrink HCA toward NBA empirical ~2.4 pts/100 when sample is small
     hca = (sum_w * raw_hca + 25.0 * 2.4) / (sum_w + 25.0)
@@ -107,50 +123,92 @@ def fit_efficiency_ratings(
     p_off = (prior_ratings or {}).get("off", {})
     p_def = (prior_ratings or {}).get("def", {})
     p_pace = (prior_ratings or {}).get("pace", {})
+    p_tot_off = (prior_ratings or {}).get("totalOff") or p_off
+    p_tot_def = (prior_ratings or {}).get("totalDef") or p_def
 
     off_r = {t: prior_scale * p_off.get(t, 0.0) for t in teams}
     def_r = {t: prior_scale * p_def.get(t, 0.0) for t in teams}
-    pace_r = {t: prior_scale * p_pace.get(t, 0.0) for t in teams}
+    pace_r = {t: pace_prior_scale * p_pace.get(t, 0.0) for t in teams}
+    tot_off_r = {t: total_eff_prior_scale * p_tot_off.get(t, 0.0) for t in teams}
+    tot_def_r = {t: total_eff_prior_scale * p_tot_def.get(t, 0.0) for t in teams}
 
     team_games = defaultdict(list)
     for g in eligible:
-        team_games[g["hid"]].append((g["aid"], g["h_ortg"], g["a_ortg"], g["pace"], g["w"], 1.0))
-        team_games[g["aid"]].append((g["hid"], g["a_ortg"], g["h_ortg"], g["pace"], g["w"], -1.0))
+        team_games[g["hid"]].append((g["aid"], g["h_ortg"], g["a_ortg"], g["pace"], g["w"], g["wp"], g["wt"], 1.0))
+        team_games[g["aid"]].append((g["hid"], g["a_ortg"], g["h_ortg"], g["pace"], g["w"], g["wp"], g["wt"], -1.0))
 
     for _ in range(iterations):
-        new_off, new_def, new_pace = {}, {}, {}
+        new_off, new_def, new_pace, new_tot_off, new_tot_def = {}, {}, {}, {}, {}
         for t in teams:
             rows = team_games[t]
             w_sum = sum(r[4] for r in rows)
-            denom = prior_w + w_sum
+            wp_sum = sum(r[5] for r in rows)
+            wt_sum = sum(r[6] for r in rows)
             o_num = prior_w * (prior_scale * p_off.get(t, 0.0))
             d_num = prior_w * (prior_scale * p_def.get(t, 0.0))
-            p_num = prior_w * (prior_scale * p_pace.get(t, 0.0))
-            for opp, own_o, opp_o, pace_val, w, hsign in rows:
+            p_num = pace_prior_w * (pace_prior_scale * p_pace.get(t, 0.0))
+            to_num = total_eff_prior_w * (total_eff_prior_scale * p_tot_off.get(t, 0.0))
+            td_num = total_eff_prior_w * (total_eff_prior_scale * p_tot_def.get(t, 0.0))
+            for opp, own_o, opp_o, pace_val, w, wp, wt, hsign in rows:
                 o_num += w * (own_o - lg_ortg - def_r[opp] - 0.5 * hsign * hca)
                 d_num += w * (opp_o - lg_ortg - off_r[opp] + 0.5 * hsign * hca)
-                p_num += w * (pace_val - lg_pace - pace_r[opp])
-            new_off[t] = o_num / denom
-            new_def[t] = d_num / denom
-            new_pace[t] = p_num / denom
+                p_num += wp * (pace_val - lg_pace - pace_r[opp])
+                to_num += wt * (own_o - total_lg_ortg - tot_def_r[opp] - 0.5 * hsign * hca)
+                td_num += wt * (opp_o - total_lg_ortg - tot_off_r[opp] + 0.5 * hsign * hca)
+            new_off[t] = o_num / (prior_w + w_sum)
+            new_def[t] = d_num / (prior_w + w_sum)
+            new_pace[t] = p_num / (pace_prior_w + wp_sum)
+            new_tot_off[t] = to_num / (total_eff_prior_w + wt_sum)
+            new_tot_def[t] = td_num / (total_eff_prior_w + wt_sum)
         mo = statistics.fmean(new_off.values())
         md = statistics.fmean(new_def.values())
         mp = statistics.fmean(new_pace.values())
+        mto = statistics.fmean(new_tot_off.values())
+        mtd = statistics.fmean(new_tot_def.values())
         off_r = {t: v - mo for t, v in new_off.items()}
         def_r = {t: v - md for t, v in new_def.items()}
         pace_r = {t: v - mp for t, v in new_pace.items()}
+        tot_off_r = {t: v - mto for t, v in new_tot_off.items()}
+        tot_def_r = {t: v - mtd for t, v in new_tot_def.items()}
 
     return {
         "asOf": str(cutoff),
         "games": len(eligible),
         "lgOrtg": lg_ortg,
+        "totalLgOrtg": total_lg_ortg,
         "lgPace": lg_pace,
         "otTotalBias": ot_total_bias,
         "hca": hca,
         "off": off_r,
         "def": def_r,
+        "totalOff": tot_off_r,
+        "totalDef": tot_def_r,
         "pace": pace_r,
     }
+
+
+def load_season_records(target_day, extra_games=None, context_path=TEAM_CONTEXT_PATH):
+    """Return deduplicated current-season normalized game records strictly prior to target_day."""
+    path = Path(context_path)
+    tc = None
+    if path.is_file():
+        try:
+            tc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            tc = None
+    day_str = str(target_day)[:10]
+    day_obj = date.fromisoformat(day_str)
+    target_season = day_obj.year + (day_obj.month >= 9)
+    by_id = {
+        str(g["id"]): g
+        for g in (tc or {}).get("records", [])
+        if g.get("season") == target_season and str(g.get("day") or "")[:10] < day_str
+    }
+    for g in extra_games or []:
+        if g and g.get("id") and str(g.get("day") or "")[:10] < day_str:
+            if g.get("season") in (None, target_season):
+                by_id[str(g["id"])] = g
+    return list(by_id.values())
 
 
 def load_live_efficiency_ratings(target_day, extra_games=None, context_path=TEAM_CONTEXT_PATH):
@@ -181,12 +239,21 @@ def load_live_efficiency_ratings(target_day, extra_games=None, context_path=TEAM
     if not by_id or (tc is None and len(by_id) < 40):
         return None
     prior_w = DEFAULT_PRIOR_W if prior_ratings is not None else 12.0
-    return fit_efficiency_ratings(list(by_id.values()), target_day, prior_ratings=prior_ratings, prior_w=prior_w)
+    pace_prior_w = DEFAULT_PACE_PRIOR_W if prior_ratings is not None else 3.0
+    total_eff_prior_w = DEFAULT_TOTAL_EFF_PRIOR_W if prior_ratings is not None else 14.0
+    return fit_efficiency_ratings(
+        list(by_id.values()),
+        target_day,
+        prior_ratings=prior_ratings,
+        prior_w=prior_w,
+        pace_prior_w=pace_prior_w,
+        total_eff_prior_w=total_eff_prior_w,
+    )
 
 
 def game_injury_adjustment(home_absences, away_absences):
-    """Value-weighted adjustment strictly for NEW starter/rotation Out absences (never ongoing)."""
-    def _team_shift(absences):
+    """Value-weighted adjustment for NEW starter Out absences and returning high-usage stars."""
+    def _team_shift(absences, side):
         new_out = (absences or {}).get("newOut", [])
         raw_impact = 0.0
         scoring_impact = 0.0
@@ -206,20 +273,42 @@ def game_injury_adjustment(home_absences, away_absences):
         # Backups absorb ~50% of vacated value; cap conservatively at 5.5 pts/team
         shift = min(5.5, 0.50 * raw_impact)
         off_shift = min(5.5, 0.50 * scoring_impact)
+
+        returning = []
+        ret_raw = 0.0
+        for p in (absences or {}).get("returningStars", []):
+            mins = finite_number(p.get("avgMinutes")) or 0.0
+            pts = finite_number(p.get("avgPoints"))
+            if pts is not None and (pts >= 15.0 or (mins >= 26.0 and pts >= 12.0)):
+                ret_imp = min(4.5, 0.08 * mins + 0.08 * pts)
+                ret_raw += ret_imp
+                returning.append({
+                    "team": side,
+                    "name": p.get("name") or "Unknown",
+                    "avgPoints": round(pts, 1),
+                    "avgMinutes": round(mins, 1),
+                })
+        ret_boost = min(3.5, 0.35 * 0.50 * ret_raw)
+
         q_stars = sum(
             1 for q in (absences or {}).get("questionable", [])
             if (finite_number(q.get("avgMinutes")) or 0.0) >= 26.0
         )
-        return round(shift, 2), round(off_shift, 2), q_stars, def_specialist_out
+        return round(shift, 2), round(off_shift, 2), round(ret_boost, 2), returning, q_stars, def_specialist_out
 
-    home_loss, home_off_loss, home_q_stars, home_def_out = _team_shift(home_absences)
-    away_loss, away_off_loss, away_q_stars, away_def_out = _team_shift(away_absences)
+    home_loss, home_off_loss, home_ret_boost, home_ret, home_q_stars, home_def_out = _team_shift(home_absences, "home")
+    away_loss, away_off_loss, away_ret_boost, away_ret, away_q_stars, away_def_out = _team_shift(away_absences, "away")
+    returning_stars = home_ret + away_ret
+    ret_total_boost = min(3.5, home_ret_boost + away_ret_boost)
+    out_total_drop = min(2.5, 0.25 * (home_off_loss + away_off_loss))
     return {
         "homeInjuryPenalty": home_loss,
         "awayInjuryPenalty": away_loss,
         "marginShift": round(away_loss - home_loss, 2),
-        "totalShift": round(-min(3.5, 0.25 * (home_off_loss + away_off_loss)), 2),
+        "totalShift": round(ret_total_boost - out_total_drop, 2),
         "defensiveAbsenceFlag": bool(home_def_out or away_def_out),
+        "returningStars": returning_stars,
+        "returningStarFlag": bool(returning_stars),
         "questionableStars": home_q_stars + away_q_stars,
         "waitForOfficialReport": (home_q_stars + away_q_stars) >= 2,
     }
@@ -248,13 +337,20 @@ def predict_game_v2(
 
     proj_poss = lg_pace + pace_damp * (ratings["pace"][hid] + ratings["pace"][aid])
     proj_poss = _clip(proj_poss, 88.0, 114.0)
-    h_ortg = lg_ortg + ratings["off"][hid] + ratings["def"][aid] + 0.5 * hca
-    a_ortg = lg_ortg + ratings["off"][aid] + ratings["def"][hid] - 0.5 * hca
+    h_ortg_m = lg_ortg + ratings["off"][hid] + ratings["def"][aid] + 0.5 * hca
+    a_ortg_m = lg_ortg + ratings["off"][aid] + ratings["def"][hid] - 0.5 * hca
+    margin = (proj_poss * (h_ortg_m - a_ortg_m) / 100.0) + b2b_margin_pen * (int(bool(away_b2b)) - int(bool(home_b2b)))
 
-    h_pts = proj_poss * h_ortg / 100.0
-    a_pts = proj_poss * a_ortg / 100.0
-    margin = (h_pts - a_pts) + b2b_margin_pen * (int(bool(away_b2b)) - int(bool(home_b2b)))
-    total = (h_pts + a_pts) + ratings.get("otTotalBias", 0.0) + b2b_total_pen * (int(bool(home_b2b)) + int(bool(away_b2b)))
+    tot_off = ratings.get("totalOff") or ratings["off"]
+    tot_def = ratings.get("totalDef") or ratings["def"]
+    tot_lg_ortg = ratings.get("totalLgOrtg", lg_ortg)
+    h_ortg_t = tot_lg_ortg + tot_off[hid] + tot_def[aid] + 0.5 * hca
+    a_ortg_t = tot_lg_ortg + tot_off[aid] + tot_def[hid] - 0.5 * hca
+    total = (
+        (proj_poss * (h_ortg_t + a_ortg_t) / 100.0)
+        + ratings.get("otTotalBias", 0.0)
+        + b2b_total_pen * (int(bool(home_b2b)) + int(bool(away_b2b)))
+    )
 
     if injury_adj:
         margin += injury_adj.get("marginShift", 0.0)
@@ -485,7 +581,7 @@ def _calibration_win(rows, margin_key, sigma_m):
 
 
 def _grade_market_bets(rows, odds_map, margin_key, total_key, sigma_m, sigma_t, min_edge=0.03, consensus_l10=False):
-    spread_bets, total_bets = [], []
+    spread_bets, total_bets, over_bets, under_bets = [], [], [], []
     for r in rows:
         od = odds_map.get(r["id"])
         if not od:
@@ -522,11 +618,16 @@ def _grade_market_bets(rows, odds_map, margin_key, total_key, sigma_m, sigma_t, 
                         continue
                 diff = r["actualTotal"] - tot
                 if (side == "over" and diff > 0) or (side == "under" and diff < 0):
-                    total_bets.append(("win", WIN_PROFIT))
+                    outcome = ("win", WIN_PROFIT)
                 elif diff == 0:
-                    total_bets.append(("push", 0.0))
+                    outcome = ("push", 0.0)
                 else:
-                    total_bets.append(("loss", -1.0))
+                    outcome = ("loss", -1.0)
+                total_bets.append(outcome)
+                if side == "over":
+                    over_bets.append(outcome)
+                else:
+                    under_bets.append(outcome)
 
     def _agg(bets):
         w = sum(1 for x in bets if x[0] == "win")
@@ -535,7 +636,12 @@ def _grade_market_bets(rows, odds_map, margin_key, total_key, sigma_m, sigma_t, 
         dec = w + lo
         return {"bets": len(bets), "record": f"{w}-{lo}", "winPct": round(100 * w / dec, 1) if dec else None, "units": u, "roiPct": round(100 * u / dec, 1) if dec else None}
 
-    return {"spreads": _agg(spread_bets), "totals": _agg(total_bets)}
+    return {
+        "spreads": _agg(spread_bets),
+        "totals": _agg(total_bets),
+        "totalsOver": _agg(over_bets),
+        "totalsUnder": _agg(under_bets),
+    }
 
 
 def run_backtest(context_path=TEAM_CONTEXT_PATH, refresh_odds=False):
@@ -606,6 +712,12 @@ def run_backtest(context_path=TEAM_CONTEXT_PATH, refresh_odds=False):
         "selectedParams": {
             "halfLifeDays": sel_hl,
             "priorW": sel_pw,
+            "paceHalfLifeDays": DEFAULT_PACE_HALF_LIFE_DAYS,
+            "pacePriorW": DEFAULT_PACE_PRIOR_W,
+            "pacePriorScale": DEFAULT_PACE_PRIOR_SCALE,
+            "paceDamp": DEFAULT_PACE_DAMP,
+            "totalEffHalfLifeDays": DEFAULT_TOTAL_EFF_HALF_LIFE_DAYS,
+            "totalEffPriorW": DEFAULT_TOTAL_EFF_PRIOR_W,
             "b2bMarginPen": best_b2b_m,
             "b2bTotalPen": best_b2b_t,
             "sigmaMargin": round(sigma_m, 3),

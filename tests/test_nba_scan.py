@@ -213,6 +213,28 @@ class ScanGateTests(unittest.TestCase):
         res_ext = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_extreme)
         self.assertFalse(res_ext["v2TotalQualified"])
         self.assertIn("market_disagreement_audit", res_ext["v2TotalRejectReasons"])
+        self.assertNotIn("no_l10_consensus", res_ext["v2TotalRejectReasons"])
+
+        # Returning star must block Unders but NOT Overs
+        v2_under_ret = {
+            **v2_pred,
+            "projTotal": 219.0,
+            "injuryAdj": {
+                "waitForOfficialReport": False,
+                "questionableStars": 0,
+                "defensiveAbsenceFlag": False,
+                "returningStarFlag": True,
+                "returningStars": [{"team": "away", "name": "Stephen Curry", "avgPoints": 25.0, "avgMinutes": 31.0}],
+            },
+        }
+        res_ret_u = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_under_ret)
+        self.assertFalse(res_ret_u["v2TotalQualified"])
+        self.assertIn("returning_star_under", res_ret_u["v2TotalRejectReasons"])
+
+        v2_over_ret = {**v2_under_ret, "projTotal": 230.0}
+        res_ret_o = evaluate_game_lines(game, home_stats, away_stats, pickcenter, kalshi, absences, absences, v2_pred=v2_over_ret)
+        self.assertTrue(res_ret_o["v2TotalQualified"])
+        self.assertNotIn("returning_star_under", res_ret_o["v2TotalRejectReasons"])
 
         # Blowout starter Over must be rejected if 6-minute blowout stress turns negative
         logs_borderline = _logs(minutes=33.0, fg3a=7.0, fg3m=2.6, n=10)
